@@ -126,7 +126,7 @@ async function build(artifactId: string, version: number, req: RenderRequest): P
       const skey = `shot:${artifactId}:${version}:${dsf}:${JSON.stringify(items)}`
       let got = cacheGet<Map<string, Shot>>(skey)
       if (!got) {
-        got = await limited(() => shootBoards(artifactId, version, items, dsf, p => { const t = canvas?.boards?.[p]?.tweaks; return t && typeof t === 'object' ? t : undefined }))
+        got = (await limited(() => shootBoards(artifactId, version, items, dsf, p => { const t = canvas?.boards?.[p]?.tweaks; return t && typeof t === 'object' ? t : undefined }))).shots
         if (got.size === items.length) cachePut(skey, got, [...got.values()].reduce((a, s) => a + s.uri.length, 0))
       }
       for (const [p, s] of got) shots.set(p, s)

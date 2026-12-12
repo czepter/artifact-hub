@@ -99,6 +99,11 @@ const px = new Resvg(png.body.length ? svg : svg, { fitTo: { mode: 'width', valu
 const at = (x: number, y: number) => { const i = (y * px.width + x) * 4; return [...px.pixels.slice(i, i + 4)] }
 const st = scene.notes.find(n => n.id === 's')!, sx = Math.round((st.x + st.w - 12 - scene.view.x) / scene.view.w * px.width), sy = Math.round((st.y + st.h - 12 - scene.view.y) / scene.view.w * px.width)
 ok('png pixels: the blue sticky is blue where it should be, the canvas is grey elsewhere', (() => { const c = at(sx, sy); return c[2]! > c[0]! && c[2]! > 200 })() && at(2, 2).join() === '230,230,230,255', [at(sx, sy), at(2, 2)])
+const ref = new Resvg(svg, { fitTo: { mode: 'width', value: png.width }, font: { fontFiles: [FONTS.regular, FONTS.bold], loadSystemFonts: false, defaultFontFamily: 'Liberation Sans', sansSerifFamily: 'Liberation Sans' }, imageRendering: 0 }).render().asPng()
+ok('png: byte-identical to resvg rendering the same svg directly (renderAsync, no pixel copy)', png.body.equals(ref), [png.body.length, ref.length])
+const bad = rasterize('not an svg', { format: 'png', scale: 1, background: 'canvas', quality: 85 }, 10, 10, FONTS).then(() => 'ok', () => 'rejected')
+const [badR, after1, after2] = await Promise.all([bad, rasterize(svg, { format: 'png', scale: 0.25, background: 'canvas', quality: 85 }, scene.view.w, scene.view.h, FONTS), rasterize(svg, { format: 'jpeg', scale: 0.25, background: 'canvas', quality: 85 }, scene.view.w, scene.view.h, FONTS)])
+ok('rasterize: a failing call rejects for its caller only; queued calls still finish', badR === 'rejected' && after1.body.readUInt32BE(0) === 0x89504e47 && after2.body[0] === 0xff, [badR, after1.width, after2.width])
 const tiny = await rasterize(svg, { format: 'png', scale: 4, max: 300, background: 'canvas', quality: 85 }, scene.view.w, scene.view.h, FONTS)
 ok('png: max lowers the scale to fit the longest edge', Math.max(tiny.width, tiny.height) <= 300 && tiny.scale < 4, [tiny.width, tiny.height, tiny.scale])
 const huge = await rasterize(`<svg xmlns="http://www.w3.org/2000/svg" width="40000" height="40000" viewBox="0 0 40000 40000"><rect width="40000" height="40000" fill="red"/></svg>`, { format: 'png', scale: 4, background: 'canvas', quality: 50 }, 40000, 40000, FONTS)
