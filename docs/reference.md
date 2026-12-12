@@ -93,10 +93,14 @@ pictures; otherwise each board is a frame with the page's text (headings, paragr
 Boards run in a fresh context with **no network** (requests, WebSockets and WebRTC are blocked; only the artifact's own files are served to them) and a time limit per board. `HUB_CHROMIUM_NO_SANDBOX=1` adds `--no-sandbox`
 for containers that cannot start the sandbox; that lets page scripts run with less isolation, so enable it only if you trust the artifacts' authors.
 `HUB_RENDER_HTML=0` turns the browser off. The published image includes one; a plain `docker build .` has none, add it with `--build-arg WITH_CHROMIUM=1` (about +350 MB). The zoomed-out canvas uses it too: without a browser, boards load as live pages at every zoom.
+On a small server set `HUB_RENDER_HTML=0`: the hub then never starts a browser. What is lost: exports show boards as text outlines, and the zoomed-out canvas loads live pages instead of pictures.
+**Pictures on the zoomed-out canvas** are drawn when a viewer first asks for them, not after a publish, and stored until the board (or a file it uses) changes. A board's picture depends only on its own page, the files it names (directly or through other files, such as a stylesheet that names an image), its size and tweaks, and the shared files if it links any; when the hub cannot tell what a page uses, it redraws more, not less. Sending a file again with unchanged content keeps its revision. A board that fails by itself (a script that hangs, a page that crashes) is not tried again for an hour; a browser that went away is retried at once.
+**One page at a time.** All boards, exports and pictures included, are drawn one after another on a single browser. It starts when needed and quits after 20 s without a draw. A board gets 20 s and a whole export 60 s of drawing; a browser that fails to start is not retried for a minute.
+**Limits.** The Compose files cap the container at `HUB_MEMORY` (default `1536m`, swap included) and `HUB_CPUS` (default `1.0`), and run an init process that cleans up exited browser processes. Raise `HUB_MEMORY` for very large boards.
 `HUB_RENDER_SYSTEM_FONTS=1` also loads system fonts (for scripts the bundled font lacks, e.g. CJK, which otherwise render as boxes).
 
 **Cache and load.** Finished renders and board pictures are cached in memory (96 MB, keyed by artifact, version and options, with ETags); two renders run at once,
-twelve may wait, then 503.
+twelve may wait, then 503 (they still draw one board at a time).
 
 **XML** (`urn:artifact-hub:scene:1`) is the resolved scene for tools that read a canvas rather than look at it:
 ```xml

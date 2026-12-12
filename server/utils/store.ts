@@ -1,4 +1,3 @@
-import { warmThumbs } from './render/thumb'
 import { randomUUID, randomBytes } from 'node:crypto'
 import { logEvent } from './events'
 import { useDb, now } from './db'
@@ -125,7 +124,14 @@ export function publish(opts: {
       db.prepare('DELETE FROM files WHERE artifact_id = ? AND version = ? AND path = ?').run(id, next, cleanPath(p))
     }
     const put = db.prepare('INSERT OR REPLACE INTO files (artifact_id, version, path, content, content_type, changed_in) VALUES (?, ?, ?, ?, ?, ?)')
-    for (const f of decoded) put.run(id, next, f.path, f.buf, f.type, next)
+    // A file sent again unchanged keeps the revision it had: its URL, cache and board pictures stay valid. `prev` still exists with `replace`, so it is the reference there too.
+    const before = prev > 0 ? new Map((db.prepare('SELECT path, content_type, length(content) AS n, changed_in FROM files WHERE artifact_id = ? AND version = ?').all(id, prev) as unknown as { path: string, content_type: string, n: number, changed_in: number }[]).map(r => [r.path, r])) : new Map<string, { content_type: string, n: number, changed_in: number }>()
+    const read = db.prepare('SELECT content FROM files WHERE artifact_id = ? AND version = ? AND path = ?')
+    for (const f of decoded) {
+      const old = before.get(f.path) // lengths first, so only a candidate is read
+      const same = old && old.content_type === f.type && old.n === f.buf.length && f.buf.equals((read.get(id, prev, f.path) as { content: Uint8Array }).content)
+      put.run(id, next, f.path, f.buf, f.type, same ? old.changed_in : next)
+    }
 
     const total = db.prepare('SELECT COALESCE(SUM(length(content)), 0) AS n, COUNT(*) AS c FROM files WHERE artifact_id = ? AND version = ?').get(id, next) as { n: number, c: number }
     if (total.n > LIMITS.versionBytes || total.c > LIMITS.files) throw createError({ statusCode: 413, statusMessage: 'Artifact too large' })
@@ -138,7 +144,6 @@ export function publish(opts: {
     db.exec('COMMIT')
     emitArtifact(id, { type: 'version', version: next })
     sharedPublished(id)
-    void warmThumbs(id, next).catch(() => {})
     try { logEvent(next === 1 ? 'created' : 'published', `${(db.prepare('SELECT title FROM artifacts WHERE id = ?').get(id) as { title: string }).title} v${next}`) } catch { /* the log never blocks publishing */ }
     return { id, version: next }
   } catch (e) {

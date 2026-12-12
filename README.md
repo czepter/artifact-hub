@@ -66,6 +66,7 @@ To update, pull the new image and restart the container. The data stays in the v
 
 Boards are drawn as text outlines unless the server has a browser to render them. For real pictures in PNG and SVG exports, build the image with
 Chromium: `docker build --build-arg WITH_CHROMIUM=1 .` (details in the [reference](docs/reference.md#rendering-png-svg-webp-jpeg-xml)).
+The Compose files limit the container to 1.5 GB of memory and one CPU (`HUB_MEMORY`, `HUB_CPUS`); on a small server also set `HUB_RENDER_HTML=0` to never start the browser.
 To deploy on Coolify, use [`docker-compose.coolify.yaml`](docker-compose.coolify.yaml).
 
 ## Development

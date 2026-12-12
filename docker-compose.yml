@@ -4,6 +4,11 @@ services:
   app:
     image: ghcr.io/czepter/artifact-hub:${HUB_TAG:-latest}
     restart: unless-stopped
+    # Caps the optional headless browser (and everything else) so a burst of board pictures cannot take the host down; init reaps its exited processes.
+    init: true
+    mem_limit: ${HUB_MEMORY:-1536m}
+    memswap_limit: ${HUB_MEMORY:-1536m} # same value: no swap, so a runaway browser is killed instead of thrashing the disk
+    cpus: ${HUB_CPUS:-1.0}
     ports:
       - "3000:3000"
     environment:
@@ -11,6 +16,7 @@ services:
       - NUXT_SESSION_SECRET=${NUXT_SESSION_SECRET:-}
       - NUXT_GITHUB_CLIENT_ID=${NUXT_GITHUB_CLIENT_ID:-}
       - NUXT_GITHUB_CLIENT_SECRET=${NUXT_GITHUB_CLIENT_SECRET:-}
+      - HUB_RENDER_HTML=${HUB_RENDER_HTML:-}
     volumes:
       - hub-data:/data
 
