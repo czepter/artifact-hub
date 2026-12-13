@@ -501,7 +501,15 @@ export const EDITOR = String.raw`<script data-hub-editor>(function(){
     if (d.textEditable) { ev.preventDefault(); select(el); startEdit(el); }
     else post({ type: 'hub:edit-note', text: d.bound ? 'This text comes from template data: edit it under Template in the panel.' : 'Select an inner element to edit its text.' });
   }, true);
-  ['submit', 'auxclick', 'contextmenu'].forEach(function(t){ document.addEventListener(t, function(ev){ if (on && !editing) ev.preventDefault(); }, true); });
+  ['submit', 'auxclick'].forEach(function(t){ document.addEventListener(t, function(ev){ if (on && !editing) ev.preventDefault(); }, true); });
+  // Right-click selects what is under the pointer (keeping a multi-selection) and asks the viewer for the element menu.
+  document.addEventListener('contextmenu', function(ev){
+    if (!on || editing) return;
+    ev.preventDefault();
+    var el = editableAt(ev.target); if (!el) return;
+    if (el !== sel && multi.indexOf(el) < 0) select(el);
+    post({ type: 'hub:context-menu', edit: true, x: ev.clientX, y: ev.clientY });
+  }, true);
   document.addEventListener('keydown', function(ev){
     if (!on) return;
     if ((dragging || resizing) && ev.key === 'Escape') { ev.preventDefault(); if (resizing) { resizing = null; post({ type: 'hub:edit-reload' }); } endDrag(); return; }

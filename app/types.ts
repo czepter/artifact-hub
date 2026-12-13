@@ -67,3 +67,6 @@ export interface EditSel {
   canGroup: boolean
   groupable: boolean
 }
+
+/** A right-click inside a board's page. `x`/`y` are screen coordinates; `edit` means the visual editor's element menu. */
+export interface PageMenu { board: string, x: number, y: number, edit: boolean, anchor: Anchor | null, text: string }

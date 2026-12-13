@@ -1,11 +1,11 @@
 <script setup lang="ts">
-import { ArrowRightLeft, ArrowDownToLine, Group, Lock, LockOpen, Ungroup, ArrowUpToLine, ChevronDown, ChevronUp, ClipboardPaste, Copy, CopyPlus, Download, Maximize2, Minus, Pencil, Play, Plus, Presentation, ScanSearch, SlidersHorizontal, StickyNote, Trash2 } from '@lucide/vue'
+import { ArrowRightLeft, ArrowDownToLine, Group, Lock, LockOpen, MessageSquarePlus, Ungroup, ArrowUpToLine, ChevronDown, ChevronUp, ClipboardPaste, Copy, CopyPlus, Download, Maximize2, Minus, Pencil, Play, Plus, Presentation, ScanSearch, SlidersHorizontal, StickyNote, Trash2 } from '@lucide/vue'
 import { ContextMenuContent, ContextMenuItem, ContextMenuSeparator, ContextMenuShortcut } from '@/components/ui/context-menu'
 
 // The right-click menu of the canvas. It only decides what to show; Canvas does the work.
-defineProps<{ type: 'board' | 'note' | 'canvas', id: string, canvasLevel: boolean, hasClip: boolean, locked: boolean, grouped: boolean, canGroup: boolean }>()
+defineProps<{ type: 'board' | 'note' | 'canvas', id: string, canComment: boolean, canvasLevel: boolean, hasClip: boolean, locked: boolean, grouped: boolean, canGroup: boolean }>()
 defineEmits<{
-  play: [], focus: [], tweaks: [], export: [], duplicate: [], rename: [], lock: [], group: [], ungroup: [], deleteBoard: [], transfer: [mode: 'copy' | 'move'], copy: [], deleteNote: []
+  comment: [], play: [], focus: [], tweaks: [], export: [], duplicate: [], rename: [], lock: [], group: [], ungroup: [], deleteBoard: [], transfer: [mode: 'copy' | 'move'], copy: [], deleteNote: []
   reorder: [mode: 'front' | 'forward' | 'backward' | 'back'], addBoard: [], addSticky: [], paste: [], fit: [], zoom: [factor: number], present: []
 }>()
 </script>
@@ -13,6 +13,10 @@ defineEmits<{
 <template>
   <ContextMenuContent class="w-56">
     <template v-if="type === 'board'">
+      <template v-if="canComment">
+        <ContextMenuItem @select="$emit('comment')"><MessageSquarePlus />Comment here</ContextMenuItem>
+        <ContextMenuSeparator />
+      </template>
       <ContextMenuItem @select="$emit('play')"><Play />Play</ContextMenuItem>
       <ContextMenuItem @select="$emit('focus')"><Maximize2 />Open full window<ContextMenuShortcut>F</ContextMenuShortcut></ContextMenuItem>
       <ContextMenuSeparator />
