@@ -753,7 +753,8 @@ const transfer = ref<{ boards: string[], mode: 'copy' | 'move' } | null>(null)
 function openTransfer(path?: string, mode: 'copy' | 'move' = 'copy') { menuOpen.value = false; transfer.value = { boards: path ? [path] : [], mode } }
 function openShareFiles() { menuOpen.value = false; shareFilesOpen.value = true }
 const { list: workspaceList } = useWorkspaces()
-const workspaceName = computed(() => workspaceList.value.find(w => w.id === data.value?.artifact.workspaceId)?.name ?? 'this workspace')
+const workspace = computed(() => workspaceList.value.find(w => w.id === data.value?.artifact.workspaceId))
+const workspaceName = computed(() => workspace.value?.name ?? 'this workspace')
 function openRender() { menuOpen.value = false; renderOpen.value = true }
 async function refresh() { menuOpen.value = false; await load() }
 const deleteOpen = ref(false)
@@ -829,6 +830,11 @@ useHead(() => ({ title: data.value ? `${data.value.artifact.title} · Artifact H
     <header v-show="!presenting" class="bar">
       <div class="pill">
         <Button v-if="isOwner" as-child variant="ghost" size="icon-sm"><NuxtLink :to="backToWorkspace ? `/artifacts?workspace=${data.artifact.workspaceId}` : '/artifacts'" :aria-label="backToWorkspace ? 'Back to the workspace' : 'All artifacts'"><ArrowLeft /></NuxtLink></Button>
+        <Button v-if="isOwner && workspace" as-child variant="ghost" size="sm" class="max-w-[20vw] gap-1.5 text-muted-foreground">
+          <NuxtLink :to="`/artifacts?workspace=${workspace.id}`" :aria-label="`Workspace overview: ${workspace.name}`" :title="`Workspace overview: ${workspace.name}`">
+            <WorkspaceDot :color="workspace.color" /><span class="hide-sm truncate">{{ workspace.name }}</span>
+          </NuxtLink>
+        </Button>
 
         <Input
           v-if="renaming"
