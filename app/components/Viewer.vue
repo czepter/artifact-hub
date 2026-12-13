@@ -9,7 +9,7 @@ import { Popover, PopoverAnchor, PopoverContent, PopoverTrigger } from '@/compon
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select'
 import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip'
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuLabel, DropdownMenuSeparator, DropdownMenuTrigger } from '@/components/ui/dropdown-menu'
-import type { Anchor, Comment, ViewData, EditSel } from '~/types'
+import type { Anchor, Comment, ViewData, EditSel, PageMenu } from '~/types'
 import { CONTAINER_TAGS, paletteHtml, type PaletteKind } from '#shared/palette'
 import { applyCanvasOps, mergeOps, type CanvasOp } from '#shared/canvasOps'
 import type { TreeNode } from './LayerTree.vue'
@@ -17,6 +17,7 @@ import type { TreeNode } from './LayerTree.vue'
 import { TOOL_KEYS, TOOL_LABELS, TOOL_ORDER, type Tool } from '~/utils/canvasTools'
 import type { PaletteCommand } from '~/components/CanvasCommandPalette.vue'
 import type { ViewerMode } from '~/components/ReviewModeSwitch.vue'
+import type { PageAction } from '~/components/PageContextMenu.vue'
 
 const props = defineProps<{ refId: string }>()
 
@@ -658,6 +659,50 @@ const popoverStyle = computed(() => {
   return { left: `${left}px`, top: `${top}px` }
 })
 
+// ---- right-click inside a page -----------------------------------------------------------------
+const pageMenu = ref<(PageMenu & { key: number }) | null>(null)
+let pageMenuSeq = 0
+function onPageMenu(m: PageMenu) {
+  if (m.edit !== editMode.value) return
+  pageMenu.value = { ...m, key: ++pageMenuSeq }
+}
+const pageLayout = computed(() => (!hasBoards.value ? 'page' : canvasRef.value?.focusBoard ? 'focus' : 'wall'))
+watch([mode, presenting], () => (pageMenu.value = null))
+
+/** A comment started from a right-click: switch to Review and open the composer on that element (or on the board). */
+async function commentAt(board: string, at: Anchor | null) {
+  await setMode('review')
+  if (!commentMode.value) return
+  lastBoard.value = board
+  if (at) onTarget({ board, anchor: at })
+}
+
+function onPageAction(action: PageAction) {
+  const m = pageMenu.value
+  if (!m) return
+  pageMenu.value = null
+  const run: Record<PageAction, () => unknown> = {
+    'comment': () => commentAt(m.board, m.anchor),
+    'copy-text': () => navigator.clipboard.writeText(m.text).catch(() => {}),
+    'toggle-comments': () => (sidebarOpen.value = !sidebarOpen.value),
+    'open': () => canvasRef.value?.enterFocus(m.board),
+    'back': () => canvasRef.value?.exitFocus(),
+    'edit': () => setMode('edit'),
+    'present': present,
+    'exit-present': endPresent,
+    'download': () => exportBoard(m.board),
+    'parent': () => panelCmd({ cmd: 'select', id: sel.value?.parentId }),
+    'duplicate': () => panelCmd({ cmd: 'duplicate' }),
+    'up': () => panelCmd({ cmd: 'move', dir: 'up' }),
+    'down': () => panelCmd({ cmd: 'move', dir: 'down' }),
+    'group': () => panelCmd({ cmd: 'group' }),
+    'ungroup': () => panelCmd({ cmd: 'ungroup' }),
+    'copy-html': () => panelCmd({ cmd: 'export-html' }),
+    'delete': () => panelCmd({ cmd: 'delete' }),
+  }
+  void run[action]()
+}
+
 // ---- artifact menu (owner) ---------------------------------------------------------------------
 const menuOpen = ref(false)
 const renaming = ref(false)
@@ -686,6 +731,7 @@ function onEscape() {
   else if (commentMode.value) void setMode('view')
 }
 function onDocKey(e: KeyboardEvent) {
+  if ((e.target as HTMLElement)?.closest?.('[role="menu"]')) return // an open menu owns the keyboard
   if (e.key === 'Escape' && commentMode.value && !(e.target as HTMLElement)?.closest('input, textarea, select, [contenteditable]')) onEscape()
   if (e.key === 'Escape') { closeMenu(); if (renaming.value) renaming.value = false; endPresent() }
   if (editMode.value && (e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'z' && !(e.target as HTMLElement)?.closest('input, textarea, select, [contenteditable]')) { e.preventDefault(); void undo() }
@@ -806,6 +852,7 @@ function endPresent() {
 function onFocusChange(path: string | null) {
   if (path === null && presenting.value) endPresent()
   sel.value = null // the selection belonged to the board we just left
+  pageMenu.value = null
   if (path === null) canvasSel.value = []
 }
 
@@ -933,6 +980,7 @@ useHead(() => ({ title: data.value ? `${data.value.artifact.title} · Artifact H
         :data="data"
         :canvas="effectiveCanvas"
         :comment-mode="commentMode"
+        :can-review="canReview"
         :edit-mode="editMode"
         :tool="tool"
         :tool-lock="toolLock"
@@ -965,6 +1013,8 @@ useHead(() => ({ title: data.value ? `${data.value.artifact.title} · Artifact H
         @open-tweaks="onOpenTweaks"
         @export-board="exportBoard"
         @transfer-board="openTransfer"
+        @page-menu="onPageMenu"
+        @comment-at="commentAt"
         @pins-changed="(s) => Object.assign(located, s)"
       />
       <CanvasToolbar v-if="editMode && hasBoards && !canvasRef?.focusBoard && !presenting" v-model:tool="tool" :tool-lock="toolLock" @tool-lock="(l) => (toolLock = l)" />
@@ -1092,6 +1142,12 @@ useHead(() => ({ title: data.value ? `${data.value.artifact.title} · Artifact H
   </AlertDialog>
 
   <CanvasCommandPalette v-model:open="paletteOpen" :commands="paletteCommands" />
+
+  <PageContextMenu
+    v-if="pageMenu" :key="pageMenu.key" :menu="pageMenu" :sel="sel" :layout="pageLayout"
+    :can-comment="canReview" :can-edit="isOwner && !editBlocked" :is-owner="isOwner" :presenting="presenting" :comments-open="sidebarOpen"
+    @action="onPageAction" @close="pageMenu = null"
+  />
 
   <div v-if="dragGhost" class="ghost" :style="{ left: dragGhost.x + 'px', top: dragGhost.y + 'px' }" aria-hidden="true">{{ dragGhost.label }}</div>
 

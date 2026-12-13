@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import type { Comment, ViewData, Anchor } from '~/types'
+import type { Comment, ViewData, Anchor, PageMenu } from '~/types'
 import { orderedNoteIds, type Canvas as CanvasT, type CanvasOp } from '#shared/canvasOps'
 import { type AlignMode, type BindTargetBox, type Box, type GeomItem, HANDLES, contentOutside, fitPenPoints, smoothPath, unionBox, alignPatches, bindTargetAt, distributePatches, boxesIntersect, constrainCreate, isDirected, itemBox, noteBox, noteGeometry, noteHit, normBox, resolveArrow, round1 } from '#shared/canvasGeometry'
 import { deleteOps, detachBinds, groupKeys, nudgeOps, patchOps } from '#shared/canvasItemOps'
@@ -20,6 +20,8 @@ const props = defineProps<{
   /** Effective canvas: the saved one with not-yet-saved edits applied. */
   canvas?: CanvasT | null
   commentMode: boolean
+  /** Whether this viewer may comment (offers "Comment here" in the canvas menu). */
+  canReview: boolean
   editMode: boolean
   tool: Tool
   /** Keep the drawing tool after each shape instead of going back to Select. */
@@ -59,6 +61,10 @@ const emit = defineEmits<{
   openTweaks: [path: string]
   exportBoard: [path: string]
   transferBoard: [path: string, mode: 'copy' | 'move']
+  /** A right-click inside a board's page: the viewer shows the menu. */
+  pageMenu: [menu: PageMenu]
+  /** "Comment" picked in the canvas menu. `anchor` is null when the board's page is not loaded. */
+  commentAt: [board: string, anchor: Anchor | null]
 }>()
 
 interface BoardView { group?: string, path: string, x: number, y: number, w: number, h: number, title: string, interactive: boolean, expand: string, src: string, locked: boolean, autosize?: boolean }
@@ -555,7 +561,7 @@ function commitRename(b: BoardView, v: string | null) { // null: cancelled
 }
 
 // ---- right-click menu ------------------------------------------------------------------------
-const ctx = ref<{ type: 'board' | 'note' | 'canvas', id: string, x: number, y: number }>({ type: 'canvas', id: '', x: 0, y: 0 })
+const ctx = ref<{ type: 'board' | 'note' | 'canvas', id: string, x: number, y: number, frame?: { path: string, x: number, y: number } | null }>({ type: 'canvas', id: '', x: 0, y: 0 })
 const ctxBoard = computed(() => ctx.value.type === 'board' ? boards.value.find(b => b.path === ctx.value.id) ?? null : null)
 function onContextMenu(e: MouseEvent) {
   const t = e.target as HTMLElement
@@ -563,7 +569,7 @@ function onContextMenu(e: MouseEvent) {
   const boardEl = t.closest('[data-board]') as HTMLElement | null
   const noteEl = t.closest('[data-note]') as HTMLElement | null
   if (noteEl?.dataset.id) { ctx.value = { type: 'note', id: noteEl.dataset.id, x: w.x, y: w.y }; if (canvasLevel.value && !selection.has(noteKey(noteEl.dataset.id))) selectNote(noteEl.dataset.id) }
-  else if (boardEl?.dataset.path) { ctx.value = { type: 'board', id: boardEl.dataset.path, x: w.x, y: w.y }; if (!selection.has(boardKey(boardEl.dataset.path))) selectBoard(boardEl.dataset.path) } // a right-click inside the selection keeps it
+  else if (boardEl?.dataset.path) { ctx.value = { type: 'board', id: boardEl.dataset.path, x: w.x, y: w.y, frame: boardAtPoint(e.clientX, e.clientY) }; if (!selection.has(boardKey(boardEl.dataset.path))) selectBoard(boardEl.dataset.path) } // a right-click inside the selection keeps it
   else ctx.value = { type: 'canvas', id: '', x: w.x, y: w.y }
 }
 function ctxAddBoard() { send({ type: 'addBoard', title: 'Board', x: round(ctx.value.x), y: round(ctx.value.y), w: 1280, h: 800 }) }
@@ -789,6 +795,35 @@ function fitToContent(b: BoardView, cw: unknown, ch: unknown) {
   if (Object.keys(patch).length) send({ type: 'updateBoard', path: b.path, patch: { ...patch, autosize: true } })
 }
 
+/** A point inside a board's frame, in screen coordinates (the canvas zoom applies to the frame). */
+function openPageMenu(path: string, d: { x: unknown, y: unknown, edit?: unknown, anchor?: Anchor, text?: unknown }) {
+  const el = frames.get(path)
+  if (!el || typeof d.x !== 'number' || typeof d.y !== 'number') return
+  const r = el.getBoundingClientRect()
+  emit('pageMenu', {
+    board: path, edit: !!d.edit, anchor: d.anchor ?? null, text: typeof d.text === 'string' ? d.text : '',
+    x: r.left + d.x * (r.width / (el.clientWidth || 1)), y: r.top + d.y * (r.height / (el.clientHeight || 1)),
+  })
+}
+
+// "Comment" in the canvas menu: the page under the shield is asked which element sits at the right-clicked point.
+let pick: { req: number, board: string, timer: ReturnType<typeof setTimeout> } | null = null
+let pickSeq = 0
+function ctxComment() {
+  const board = ctxBoard.value?.path
+  if (!board) return
+  if (pick) clearTimeout(pick.timer)
+  const at = ctx.value.frame?.path === board ? ctx.value.frame : null
+  pick = { req: ++pickSeq, board, timer: setTimeout(() => finishPick(null), at && frames.has(board) ? 800 : 0) }
+  if (at) postTo(board, { type: 'hub:pick', req: pick.req, x: at.x, y: at.y })
+}
+function finishPick(anchor: Anchor | null) {
+  if (!pick) return
+  const { board, timer } = pick
+  clearTimeout(timer); pick = null
+  emit('commentAt', board, anchor)
+}
+
 function onMessage(e: MessageEvent) {
   const d = e.data
   if (!d || typeof d.type !== 'string' || !d.type.startsWith('hub:')) return
@@ -835,6 +870,10 @@ function onMessage(e: MessageEvent) {
     locate(board.path)
   } else if (d.type === 'hub:target' && props.commentMode) {
     emit('target', { board: board.path, anchor: d.anchor })
+  } else if (d.type === 'hub:context-menu') {
+    openPageMenu(board.path, d)
+  } else if (d.type === 'hub:picked') {
+    if (pick && d.req === pick.req && board.path === pick.board) finishPick(d.anchor ?? null)
   } else if (d.type === 'hub:located') {
     const status: Record<string, boolean> = {}
     for (const it of d.items as { id: string, rect: { x: number, y: number, w: number, h: number } | null }[]) {
@@ -1133,8 +1172,8 @@ watch(isCanvas, () => nextTick(() => fit()))
   </div>
   </ContextMenuTrigger>
   <CanvasContextMenu
-    :type="ctx.type" :id="ctx.id" :canvas-level="canvasLevel" :has-clip="board_.hasClip.value" :locked="selectionLocked" :grouped="selectionGrouped" :can-group="selection.count.value > 1"
-    @play="ctxBoard && emit('play', ctxBoard.path)" @focus="ctxBoard && enterFocus(ctxBoard.path)" @tweaks="ctxBoard && emit('openTweaks', ctxBoard.path)" @export="ctxBoard && emit('exportBoard', ctxBoard.path)"
+    :type="ctx.type" :id="ctx.id" :can-comment="canReview" :canvas-level="canvasLevel" :has-clip="board_.hasClip.value" :locked="selectionLocked" :grouped="selectionGrouped" :can-group="selection.count.value > 1"
+    @comment="ctxComment" @play="ctxBoard && emit('play', ctxBoard.path)" @focus="ctxBoard && enterFocus(ctxBoard.path)" @tweaks="ctxBoard && emit('openTweaks', ctxBoard.path)" @export="ctxBoard && emit('exportBoard', ctxBoard.path)"
     @lock="toggleLock" @group="groupSelection" @ungroup="ungroupSelection" @duplicate="board_.duplicate" @rename="ctxBoard && startRename(ctxBoard)" @delete-board="deleteSelection" @transfer="(m) => ctxBoard && emit('transferBoard', ctxBoard.path, m)" @copy="board_.copy" @delete-note="deleteSelection"
     @reorder="board_.reorder" @add-board="ctxAddBoard" @add-sticky="ctxAddSticky" @paste="board_.pasteAt(ctx)" @fit="fit(true)" @zoom="zoomAt" @present="emit('present')"
   />

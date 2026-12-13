@@ -19,7 +19,9 @@ import {
  *                  hub:tweaks-update {values}   live tweak values for a Design Component board (handled by its runtime)
  *                  hub:tweaks-request           ask the board to announce its tweaks again
  *                  hub:proto-play {enabled}     the board is being played (focus/present): click-dummy timers run (see proto.ts)
+ *                  hub:pick {req, x, y}         which element is at this point of the frame (for the host's own right-click menu)
  *   frame -> host  hub:ready | hub:layout | hub:target {anchor} | hub:located {items:[{id, rect|null}]} | hub:navigate {href, transition?} | hub:back | hub:tweaks-ready {defs, values}
+ *                  hub:context-menu {x, y, anchor, text} (right-click: the host shows the menu) | hub:picked {req, anchor}
  * Unlike Open Design's own bridge (which only targets elements the agent tagged with data-od-id),
  * this one anchors to any element via a stable CSS path plus a text fingerprint.
  */
@@ -71,24 +73,41 @@ const BRIDGE = String.raw`<script data-hub-bridge>(function(){
     b.style.cssText += ';display:block;left:' + r.left + 'px;top:' + r.top + 'px;width:' + r.width + 'px;height:' + r.height + 'px';
   }
   function targetEl(ev){ var el = ev.target; return el && el.nodeType === 1 && !el.hasAttribute('data-hub-overlay') ? el : null; }
+  function anchorOf(el, x, y){
+    var r = el.getBoundingClientRect();
+    return {
+      selector: selectorFor(el), tag: el.tagName.toLowerCase(), text: textOf(el),
+      rel: { x: r.width ? Math.min(1, Math.max(0, (x - r.left) / r.width)) : 0, y: r.height ? Math.min(1, Math.max(0, (y - r.top) / r.height)) : 0 },
+      click: { x: x, y: y }
+    };
+  }
   document.addEventListener('mousemove', function(ev){ if (!enabled) return; hover = targetEl(ev); drawHover(hover); }, true);
   document.addEventListener('mouseleave', function(){ drawHover(null); }, true);
   document.addEventListener('click', function(ev){
     if (!enabled) return;
     var el = targetEl(ev); if (!el) return;
     ev.preventDefault(); ev.stopPropagation();
-    var r = el.getBoundingClientRect();
-    post({ type: 'hub:target', anchor: {
-      selector: selectorFor(el), tag: el.tagName.toLowerCase(), text: textOf(el),
-      rel: { x: r.width ? Math.min(1, Math.max(0, (ev.clientX - r.left) / r.width)) : 0, y: r.height ? Math.min(1, Math.max(0, (ev.clientY - r.top) / r.height)) : 0 },
-      click: { x: ev.clientX, y: ev.clientY }
-    }});
+    post({ type: 'hub:target', anchor: anchorOf(el, ev.clientX, ev.clientY) });
   }, true);
+  // Right-click opens the viewer's menu instead of the browser's. The browser keeps its own with Shift held, in text
+  // fields, and wherever the page (or the visual editor) has already handled the event itself.
+  window.addEventListener('contextmenu', function(ev){
+    if (ev.defaultPrevented || ev.shiftKey || window.parent === window) return;
+    var el = targetEl(ev); if (!el) return;
+    if (!enabled && (el.isContentEditable || /^(INPUT|TEXTAREA|SELECT)$/.test(el.tagName))) return;
+    ev.preventDefault();
+    var picked = String(window.getSelection ? window.getSelection() : '').trim();
+    post({ type: 'hub:context-menu', x: ev.clientX, y: ev.clientY, anchor: anchorOf(el, ev.clientX, ev.clientY), text: (picked || String(el.innerText || '').trim()).slice(0, 5000) });
+  });
   ['submit', 'dblclick', 'auxclick'].forEach(function(t){ document.addEventListener(t, function(ev){ if (enabled) { ev.preventDefault(); ev.stopPropagation(); } }, true); });
   window.addEventListener('message', function(ev){
     var d = ev.data; if (!d || typeof d.type !== 'string' || ev.source !== window.parent) return;
     if (d.type === 'hub:nav-keys') navKeys = !!d.enabled;
     if (d.type === 'hub:comment-mode') { enabled = !!d.enabled; document.documentElement.toggleAttribute('data-hub-comment-mode', enabled); if (!enabled) drawHover(null); }
+    if (d.type === 'hub:pick') {
+      var at = document.elementFromPoint(d.x, d.y) || document.body;
+      post({ type: 'hub:picked', req: d.req, anchor: anchorOf(at, d.x, d.y) });
+    }
     if (d.type === 'hub:locate') {
       var out = [];
       (d.items || []).forEach(function(it){ var el = find(it); if (!el) { out.push({ id: it.id, rect: null }); return; } var r = rectOf(el); out.push({ id: it.id, rect: r, rel: it.rel || null }); });
