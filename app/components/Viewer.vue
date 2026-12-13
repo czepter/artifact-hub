@@ -5,7 +5,7 @@ import { Input } from '@/components/ui/input'
 import { Badge } from '@/components/ui/badge'
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card'
 import { AlertDialog, AlertDialogAction, AlertDialogCancel, AlertDialogContent, AlertDialogDescription, AlertDialogFooter, AlertDialogHeader, AlertDialogTitle } from '@/components/ui/alert-dialog'
-import { Popover, PopoverContent, PopoverTrigger } from '@/components/ui/popover'
+import { Popover, PopoverAnchor, PopoverContent, PopoverTrigger } from '@/components/ui/popover'
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select'
 import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip'
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuLabel, DropdownMenuSeparator, DropdownMenuTrigger } from '@/components/ui/dropdown-menu'
@@ -127,6 +127,8 @@ const activeTree = computed(() => (activeBoard.value ? layerTree[activeBoard.val
 const activeTweaks = computed(() => (activeBoard.value ? tweaksByBoard[activeBoard.value] ?? null : null))
 /** The workspace's shared-files library: a canvas like any other, but it cannot be renamed, moved, duplicated or deleted. */
 const isLibrary = computed(() => data.value?.artifact.kind === 'shared')
+/** Back returns to the artifact's workspace. The default one only catches what was never filed, so it leads to the full list. */
+const backToWorkspace = computed(() => isLibrary.value || (!!data.value && data.value.artifact.workspaceId !== 'default'))
 const textFiles = computed(() => (data.value?.files ?? []).map(f => f.path))
 
 async function toggleEdit() {
@@ -827,7 +829,7 @@ useHead(() => ({ title: data.value ? `${data.value.artifact.title} · Artifact H
   <div v-else-if="data" ref="shellRef" class="shell" :class="{ closed: !sidebarOpen && !editMode, presenting, editing: editMode, focused: !presenting }">
     <header v-show="!presenting" class="bar">
       <div class="pill">
-        <Button v-if="isOwner" as-child variant="ghost" size="icon-sm"><NuxtLink :to="isLibrary ? `/artifacts?workspace=${data.artifact.workspaceId}` : '/artifacts'" :aria-label="isLibrary ? 'Back to the workspace' : 'All artifacts'"><ArrowLeft /></NuxtLink></Button>
+        <Button v-if="isOwner" as-child variant="ghost" size="icon-sm"><NuxtLink :to="backToWorkspace ? `/artifacts?workspace=${data.artifact.workspaceId}` : '/artifacts'" :aria-label="backToWorkspace ? 'Back to the workspace' : 'All artifacts'"><ArrowLeft /></NuxtLink></Button>
         <Button v-if="isOwner && workspace" as-child variant="ghost" size="sm" class="max-w-[20vw] gap-1.5 text-muted-foreground">
           <NuxtLink :to="`/artifacts?workspace=${workspace.id}`" :aria-label="`Workspace overview: ${workspace.name}`" :title="`Workspace overview: ${workspace.name}`">
             <WorkspaceDot :color="workspace.color" /><span class="hide-sm truncate">{{ workspace.name }}</span>
@@ -894,7 +896,13 @@ useHead(() => ({ title: data.value ? `${data.value.artifact.title} · Artifact H
         />
         <IconBtn label="Present" :disabled="editMode" @click="present"><Play /></IconBtn>
         <Popover v-if="isOwner" :open="shareOpen" @update:open="(o: boolean) => { shareOpen = o; if (o) loadShares() }">
-          <Tooltip><TooltipTrigger as-child><PopoverTrigger as-child><Button variant="ghost" size="icon-sm" aria-label="Share"><Share2 /></Button></PopoverTrigger></TooltipTrigger><TooltipContent side="bottom">Share</TooltipContent></Tooltip>
+          <!-- The anchor sits outside the Tooltip: a PopoverTrigger nested in a Tooltip registers with the
+               tooltip's positioner, the popover then has no anchor and opens off-screen. -->
+          <PopoverAnchor as-child>
+            <span class="inline-flex">
+              <Tooltip><TooltipTrigger as-child><PopoverTrigger as-child><Button variant="ghost" size="icon-sm" aria-label="Share"><Share2 /></Button></PopoverTrigger></TooltipTrigger><TooltipContent side="bottom">Share</TooltipContent></Tooltip>
+            </span>
+          </PopoverAnchor>
           <PopoverContent align="end" class="w-[360px] max-w-[90vw] space-y-3">
             <div class="flex flex-wrap gap-2">
               <Button size="sm" @click="createShare('comment')">New comment link</Button>
