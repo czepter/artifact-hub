@@ -127,6 +127,8 @@ const activeTree = computed(() => (activeBoard.value ? layerTree[activeBoard.val
 const activeTweaks = computed(() => (activeBoard.value ? tweaksByBoard[activeBoard.value] ?? null : null))
 /** The workspace's shared-files library: a canvas like any other, but it cannot be renamed, moved, duplicated or deleted. */
 const isLibrary = computed(() => data.value?.artifact.kind === 'shared')
+/** Back returns to the artifact's workspace. The default one only catches what was never filed, so it leads to the full list. */
+const backToWorkspace = computed(() => isLibrary.value || (!!data.value && data.value.artifact.workspaceId !== 'default'))
 const textFiles = computed(() => (data.value?.files ?? []).map(f => f.path))
 
 async function toggleEdit() {
@@ -826,7 +828,7 @@ useHead(() => ({ title: data.value ? `${data.value.artifact.title} · Artifact H
   <div v-else-if="data" ref="shellRef" class="shell" :class="{ closed: !sidebarOpen && !editMode, presenting, editing: editMode, focused: !presenting }">
     <header v-show="!presenting" class="bar">
       <div class="pill">
-        <Button v-if="isOwner" as-child variant="ghost" size="icon-sm"><NuxtLink :to="isLibrary ? `/artifacts?workspace=${data.artifact.workspaceId}` : '/artifacts'" :aria-label="isLibrary ? 'Back to the workspace' : 'All artifacts'"><ArrowLeft /></NuxtLink></Button>
+        <Button v-if="isOwner" as-child variant="ghost" size="icon-sm"><NuxtLink :to="backToWorkspace ? `/artifacts?workspace=${data.artifact.workspaceId}` : '/artifacts'" :aria-label="backToWorkspace ? 'Back to the workspace' : 'All artifacts'"><ArrowLeft /></NuxtLink></Button>
 
         <Input
           v-if="renaming"
