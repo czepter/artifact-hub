@@ -5,7 +5,7 @@ import { Input } from '@/components/ui/input'
 import { Badge } from '@/components/ui/badge'
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card'
 import { AlertDialog, AlertDialogAction, AlertDialogCancel, AlertDialogContent, AlertDialogDescription, AlertDialogFooter, AlertDialogHeader, AlertDialogTitle } from '@/components/ui/alert-dialog'
-import { Popover, PopoverContent, PopoverTrigger } from '@/components/ui/popover'
+import { Popover, PopoverAnchor, PopoverContent, PopoverTrigger } from '@/components/ui/popover'
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select'
 import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip'
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuLabel, DropdownMenuSeparator, DropdownMenuTrigger } from '@/components/ui/dropdown-menu'
@@ -888,7 +888,13 @@ useHead(() => ({ title: data.value ? `${data.value.artifact.title} · Artifact H
         />
         <IconBtn label="Present" :disabled="editMode" @click="present"><Play /></IconBtn>
         <Popover v-if="isOwner" :open="shareOpen" @update:open="(o: boolean) => { shareOpen = o; if (o) loadShares() }">
-          <Tooltip><TooltipTrigger as-child><PopoverTrigger as-child><Button variant="ghost" size="icon-sm" aria-label="Share"><Share2 /></Button></PopoverTrigger></TooltipTrigger><TooltipContent side="bottom">Share</TooltipContent></Tooltip>
+          <!-- The anchor sits outside the Tooltip: a PopoverTrigger nested in a Tooltip registers with the
+               tooltip's positioner, the popover then has no anchor and opens off-screen. -->
+          <PopoverAnchor as-child>
+            <span class="inline-flex">
+              <Tooltip><TooltipTrigger as-child><PopoverTrigger as-child><Button variant="ghost" size="icon-sm" aria-label="Share"><Share2 /></Button></PopoverTrigger></TooltipTrigger><TooltipContent side="bottom">Share</TooltipContent></Tooltip>
+            </span>
+          </PopoverAnchor>
           <PopoverContent align="end" class="w-[360px] max-w-[90vw] space-y-3">
             <div class="flex flex-wrap gap-2">
               <Button size="sm" @click="createShare('comment')">New comment link</Button>
