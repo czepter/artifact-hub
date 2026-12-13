@@ -11,7 +11,16 @@ export type HubEvent =
   | { type: 'meta' }
   | { type: 'data', scope: 'shared', keys: string[] }
 
-export const emitArtifact = (artifactId: string, ev: HubEvent) => { bus.emit(artifactId, ev) }
+// Artifact ids are UUIDs, so this name cannot collide with one.
+const ANY = '*'
+
+export const emitArtifact = (artifactId: string, ev: HubEvent) => { bus.emit(artifactId, ev); bus.emit(ANY, artifactId, ev) }
+
+/** Events of every artifact, for server-side work that follows changes. */
+export function onAnyArtifact(fn: (artifactId: string, ev: HubEvent) => void) {
+  bus.on(ANY, fn)
+  return () => { bus.off(ANY, fn) }
+}
 
 export function onArtifact(artifactId: string, fn: (ev: HubEvent) => void) {
   bus.on(artifactId, fn)

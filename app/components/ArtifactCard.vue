@@ -5,14 +5,14 @@ import { MessageSquare, Pin } from '@lucide/vue'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
 
-defineProps<{ artifact: { id: string, title: string, current_version: number, updated_at: string, pinned: number | boolean, opened_at: string | null, opens: number, open_comments?: number, canvas?: number | boolean, shared?: number | boolean, thumb?: { src: string, w: number, h: number } | null } }>()
+defineProps<{ artifact: { id: string, title: string, current_version: number, updated_at: string, pinned: number | boolean, opened_at: string | null, opens: number, open_comments?: number, canvas?: number | boolean, shared?: number | boolean, thumb?: { src: string, img?: string, w: number, h: number } | null } }>()
 </script>
 
 <template>
   <div class="relative h-full">
     <Button as-child variant="outline" class="h-full w-full flex-col items-stretch justify-between gap-0 overflow-hidden rounded-lg p-0 text-left font-normal whitespace-normal">
       <NuxtLink :to="`/a/${artifact.id}`">
-        <Thumb v-if="artifact.thumb" :src="artifact.thumb.src" :w="artifact.thumb.w" :h="artifact.thumb.h" />
+        <Thumb v-if="artifact.thumb" :src="artifact.thumb.src" :img="artifact.thumb.img" :w="artifact.thumb.w" :h="artifact.thumb.h" />
         <span class="grid w-full content-start gap-1.5 px-3.5 py-3">
           <span class="flex min-w-0 items-center gap-1.5 pr-8 font-semibold"><Pin v-if="artifact.pinned" class="size-3.5 shrink-0 text-muted-foreground" aria-label="Pinned" /><span class="truncate">{{ artifact.title }}</span></span>
           <span class="flex min-h-6 flex-wrap items-center gap-x-2 gap-y-1 text-xs text-muted-foreground">

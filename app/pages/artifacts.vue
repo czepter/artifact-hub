@@ -8,7 +8,7 @@ import { Alert, AlertDescription } from '@/components/ui/alert'
 import { Input } from '@/components/ui/input'
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select'
 import { ToggleGroup, ToggleGroupItem } from '@/components/ui/toggle-group'
-interface Row { id: string, title: string, current_version: number, updated_at: string, pinned: number, opened_at: string | null, opens: number, workspace_id: string, open_comments: number, canvas: boolean, shared: boolean, thumb: { src: string, w: number, h: number } | null }
+interface Row { id: string, title: string, current_version: number, updated_at: string, pinned: number, opened_at: string | null, opens: number, workspace_id: string, open_comments: number, canvas: boolean, shared: boolean, thumb: { src: string, img?: string, w: number, h: number } | null }
 const { me } = useOwner()
 const { list: workspaces, load: loadWorkspaces } = useWorkspaces()
 const route = useRoute()
