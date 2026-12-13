@@ -4,7 +4,7 @@ import { Check, Copy } from '@lucide/vue'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
 
-interface Recent { thumb: { src: string, w: number, h: number } | null, opened_at: string | null, opens: number, id: string, title: string, current_version: number, updated_at: string, pinned: number, open_comments: number, canvas: number, shared: number }
+interface Recent { thumb: { src: string, img?: string, w: number, h: number } | null, opened_at: string | null, opens: number, id: string, title: string, current_version: number, updated_at: string, pinned: number, open_comments: number, canvas: number, shared: number }
 interface Waiting { board: string | null, id: string, artifact_id: string, title: string, author_email: string, body: string, last_at: string, replies: number }
 interface Dash { recent: Recent[], total: number, waiting: Waiting[], waitingCount: number, openThreads: number, shareLinks: number }
 interface Grant { family: string, client: string, last_used: number | null }

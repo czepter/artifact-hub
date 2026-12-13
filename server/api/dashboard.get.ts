@@ -1,11 +1,13 @@
 import { requireEditor } from '../utils/auth'
 import { thumbFor } from '../utils/thumb'
+import { htmlRendererAvailable } from '../utils/render/browser'
+import { prerender } from '../utils/render/thumb'
 import { useDb } from '../utils/db'
 
 interface Thread { board: string | null, id: string, artifact_id: string, title: string, author_email: string, body: string, last_at: string, replies: number }
 
 // Open threads whose latest message is from a guest (not a member, not the model): they are waiting for an answer.
-export default defineEventHandler((event) => {
+export default defineEventHandler(async (event) => {
   requireEditor(event)
   const db = useDb()
   const rows = db.prepare(`
@@ -31,5 +33,8 @@ export default defineEventHandler((event) => {
     FROM artifacts a WHERE a.kind = 'artifact' AND a.archived_at IS NULL ORDER BY a.pinned DESC, a.updated_at DESC LIMIT 6
   `).all()
   const total = (db.prepare('SELECT COUNT(*) AS n FROM artifacts WHERE kind = \'artifact\' AND archived_at IS NULL').get() as { n: number }).n
-  return { recent: (recent as { id: string, current_version: number }[]).map(r => ({ ...r, thumb: thumbFor(r.id, r.current_version) })), total, waiting: waiting.slice(0, 20), waitingCount: waiting.length, openThreads, shareLinks }
+  const pictures = await htmlRendererAvailable()
+  const cards = recent as { id: string, current_version: number }[]
+  if (pictures) prerender(cards.map(r => r.id))
+  return { recent: cards.map(r => ({ ...r, thumb: thumbFor(r.id, r.current_version, pictures) })), total, waiting: waiting.slice(0, 20), waitingCount: waiting.length, openThreads, shareLinks }
 })

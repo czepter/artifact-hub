@@ -2,6 +2,8 @@ import { requireMember } from '../../utils/auth'
 import { listArtifacts, readFile } from '../../utils/store'
 import { useDb } from '../../utils/db'
 import { thumbFor } from '../../utils/thumb'
+import { htmlRendererAvailable } from '../../utils/render/browser'
+import { prerender } from '../../utils/render/thumb'
 import { resolveWorkspaceId } from '../../utils/workspaces'
 
 const fold = (s: string) => s.normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase()
@@ -18,7 +20,7 @@ function matches(r: { id: string, title: string, current_version: number }, need
 
 // ?workspace=<id or name> limits the list to one workspace. ?cards=1 adds what a card shows: a live preview, open comment threads,
 // whether the artifact is a canvas and whether an active share link exists.
-export default defineEventHandler((event) => {
+export default defineEventHandler(async (event) => {
   requireMember(event)
   const q = getQuery(event)
   const ws = q.workspace
@@ -31,5 +33,7 @@ export default defineEventHandler((event) => {
   const open = new Map((db.prepare('SELECT artifact_id AS id, COUNT(*) AS n FROM comments WHERE parent_id IS NULL AND resolved = 0 GROUP BY artifact_id').all() as { id: string, n: number }[]).map(r => [r.id, r.n]))
   const shared = new Set((db.prepare('SELECT DISTINCT artifact_id AS id FROM shares WHERE revoked = 0').all() as { id: string }[]).map(r => r.id))
   const canvas = new Set((db.prepare('SELECT DISTINCT f.artifact_id AS id FROM files f JOIN artifacts a ON a.id = f.artifact_id AND f.version = a.current_version WHERE f.path = \'canvas.json\'').all() as { id: string }[]).map(r => r.id))
-  return rows.map(r => ({ ...r, open_comments: open.get(r.id) ?? 0, shared: shared.has(r.id), canvas: canvas.has(r.id), thumb: thumbFor(r.id, r.current_version) }))
+  const pictures = await htmlRendererAvailable()
+  if (pictures) prerender(rows.map(r => r.id))
+  return rows.map(r => ({ ...r, open_comments: open.get(r.id) ?? 0, shared: shared.has(r.id), canvas: canvas.has(r.id), thumb: thumbFor(r.id, r.current_version, pictures) }))
 })
