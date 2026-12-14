@@ -108,13 +108,43 @@ const live = await until(() => count(page, 'iframe'), 10000)
 check('missing pictures fall back to live pages', live >= 1, `iframes=${live}`)
 await page.close()
 
+// 7. phone without pictures: every board is on screen, but only a few may run (a whole canvas of pages kills the tab)
+const phone = await browser.newContext({ viewport: { width: 412, height: 915 }, isMobile: true, hasTouch: true })
+await signIn(phone)
+page = await open(phone, p => p.route('**/thumb*', rt => rt.fulfill({ status: 404 })))
+await until(() => count(page, 'iframe'), 10000)
+await sleep(1500)
+s = { f: await count(page, 'iframe'), b: await count(page, '[data-board]') }
+check('phone caps live pages', s.f >= 1 && s.f <= 6 && s.b === N, `iframes=${s.f} boards=${s.b}`)
+
+// 8. two fingers zoom the canvas, also when they land on a board, and nothing gets selected or moved
+const touch = await phone.newCDPSession(page)
+const fingers = (type, points) => touch.send('Input.dispatchTouchEvent', { type, touchPoints: points.map((p, id) => ({ ...p, id })) })
+const boardPos = () => page.evaluate(() => [...document.querySelectorAll('[data-board]')].map(e => `${e.style.left} ${e.style.top}`).join())
+const on = await page.evaluate(() => { const r = document.querySelector('[data-board]').getBoundingClientRect(); return { x: r.x + r.width / 2, y: r.y + r.height / 2 } })
+const spread = async (from, to) => {
+  await fingers('touchStart', [{ x: on.x, y: on.y }])
+  await fingers('touchStart', [{ x: on.x, y: on.y }, { x: on.x + from, y: on.y }])
+  for (let i = 1; i <= 8; i++) { await fingers('touchMove', [{ x: on.x, y: on.y }, { x: on.x + from + (to - from) * i / 8, y: on.y }]); await sleep(30) }
+  await fingers('touchEnd', [])
+  await sleep(500)
+}
+const z0 = await zoom(page), at0 = await boardPos()
+await spread(40, 240)
+const z1 = await zoom(page)
+await spread(240, 40)
+const z2 = await zoom(page)
+const picked = await count(page, '.selbox')
+check('pinch zooms in and out, selects and moves nothing', z1 > z0 * 2 && z2 < z1 / 2 && picked === 0 && at0 === await boardPos(), `zoom=${z0} -> ${z1} -> ${z2} selected=${picked}`)
+await phone.close()
+
 // ---- structure, counter-scale, selection, drag, minimap ----------------------------------------------------------
 const pctText = page => page.evaluate(() => document.querySelector('.pct')?.textContent?.trim() ?? '')
 const rectOf = (page, sel) => page.evaluate((s) => { const e = document.querySelector(s); if (!e) return null; const r = e.getBoundingClientRect(); return { x: r.x, y: r.y, w: r.width, h: r.height } }, sel)
 const B5 = '[data-board][data-path="screens/b5.html"]'
 const centre = r => ({ x: r.x + r.w / 2, y: r.y + r.h / 2 })
 const zoomTo = async (page, min, at) => { await page.mouse.move(at.x, at.y); for (let i = 0; i < 60 && (await zoom(page)) < min; i++) { await page.keyboard.press('+'); await sleep(60) } await sleep(500) }
-const startEdit = async (page) => { await page.click('button[title="Edit this board visually"]'); await sleep(800) }
+const startEdit = async (page) => { await page.click('[aria-label="Edit"]'); await sleep(800) }
 
 // 7a/7b. percentage label and pin counter-scale
 page = await open()
