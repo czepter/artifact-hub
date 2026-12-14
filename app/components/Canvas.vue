@@ -256,13 +256,23 @@ const nearBox = computed(() => {
   const w = size.w / k.value, h = size.h / k.value
   return { x: -tx.value / k.value - w / 2, y: -ty.value / k.value - h / 2, w: w * 2, h: h * 2 }
 })
+/** Phones and tablets: the browser kills a tab that holds a whole canvas of live pages, so only the nearest few run at once. */
+const TOUCH_LIVE = 6
+const touch = import.meta.client && matchMedia('(pointer: coarse)').matches
 const liveKey = computed(() => {
   const list = boards.value
   if (!isCanvas.value) return list.map(b => b.path).join('\n')
   if (focusBoard.value) return list.filter((_, i) => Math.abs(i - focusIndex.value) <= 1).map(b => b.path).join('\n')
   const near = nearBox.value
   if (!near) return ''
-  return list.filter(b => b.path === interacting.value || (boxesIntersect(b, near) && (closeEnough.value || props.commentMode || noThumb[b.path]))).map(b => b.path).join('\n')
+  let want = list.filter(b => b.path === interacting.value || (boxesIntersect(b, near) && (closeEnough.value || props.commentMode || noThumb[b.path])))
+  if (touch && want.length > TOUCH_LIVE) { // the board in use and the selected ones first, then by distance from the middle of the screen
+    const cx = near.x + near.w / 2, cy = near.y + near.h / 2
+    const rank = (b: BoardView) => (b.path === interacting.value ? -2 : selection.has(boardKey(b.path)) ? -1 : Math.hypot(b.x + b.w / 2 - cx, b.y + b.h / 2 - cy))
+    const keep = new Set([...want].sort((a, b) => rank(a) - rank(b)).slice(0, TOUCH_LIVE))
+    want = want.filter(b => keep.has(b))
+  }
+  return want.map(b => b.path).join('\n')
 })
 const live = computed(() => new Set(liveKey.value.split('\n').filter(Boolean)))
 /** Only what is near the screen is in the DOM (data stays complete). A string, so panning that changes nothing triggers nothing. */
@@ -339,6 +349,27 @@ function capture(e: PointerEvent) { try { viewport.value!.setPointerCapture(e.po
 
 const creationTool = computed(() => canvasLevel.value && props.tool !== 'select' && props.tool !== 'hand' && props.tool !== 'eraser')
 
+/** What was selected when the first finger landed: a pinch puts it back. */
+let selectedBefore: string[] = []
+const pinch = useCanvasPinch({
+  zoomAt,
+  pan: (dx, dy) => { tx.value += dx; ty.value += dy },
+  origin: () => viewport.value!.getBoundingClientRect(),
+  start: () => { // the first finger's drag is dropped, nothing is changed or saved
+    gestures.end().clear()
+    selection.set(selectedBefore)
+    drag = null; creating.value = null; marquee.value = null; erased.value = []
+    panning.value = true; justDragged = true
+  },
+  end: () => { panning.value = false; setTimeout(() => (justDragged = false), 0) },
+})
+/** Runs before boards and notes see the press. */
+function onFingerDown(e: PointerEvent) {
+  if (!isCanvas.value || focusBoard.value || (e.target as HTMLElement).closest('.zoom, .focusbar, [data-toolbar], .rename')) return
+  if (e.isPrimary) selectedBefore = [...selection.keys.value]
+  if (pinch.down(e)) { e.stopPropagation(); e.preventDefault(); capture(e) }
+}
+
 function onPointerDown(e: PointerEvent) {
   if (!isCanvas.value || focusBoard.value || (e.button !== 0 && e.button !== 1)) return
   const t = e.target as HTMLElement
@@ -398,6 +429,7 @@ function onNoteDown(e: PointerEvent, n: NoteView) {
 
 function onPointerMove(e: PointerEvent) {
   lastClient = { x: e.clientX, y: e.clientY }
+  if (pinch.move(e)) return
   if (gestures.active()) { if (gestures.onMove(e) === 'start') capture(e); return }
   if (!drag) return
   const d = drag
@@ -475,11 +507,13 @@ function finishCreate(d: Extract<Drag, { kind: 'create' }>, c: NonNullable<typeo
 
 /** The browser took the pointer away: an eraser stroke is dropped, not carried out. */
 function onPointerCancel(e: PointerEvent) {
+  if (pinch.up(e)) return
   if (drag?.kind === 'erase') { erased.value = []; drag = null; return }
   onPointerUp(e)
 }
 
 function onPointerUp(e: PointerEvent) {
+  if (pinch.up(e)) return
   const done = gestures.end()
   const d = drag
   drag = null
@@ -1049,6 +1083,7 @@ watch(isCanvas, () => nextTick(() => fit()))
     ref="viewport"
     class="canvas"
     :class="{ panning, page: !isCanvas, focus: !!focusBoard, tool: canvasLevel && tool !== 'select' && tool !== 'hand' && tool !== 'eraser', hand: (tool === 'hand' || spaceHeld) && canvasLevel, eraser: tool === 'eraser' && canvasLevel }"
+    @pointerdown.capture="onFingerDown"
     @pointerdown="onPointerDown"
     @pointermove="onPointerMove"
     @pointerleave="lastClient = null"
