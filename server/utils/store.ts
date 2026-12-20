@@ -231,6 +231,8 @@ export interface CommentRow {
   resolved: number, created_at: string, attachments: AttachmentMeta[],
   /** Screen-size preset the comment was written at; null for comments from before sizes were stored. */
   size: SizeKey | null
+  /** Replies by Claude: the live version when it answered; null otherwise. */
+  at_version: number | null
 }
 
 export const ATTACHMENT_LIMITS = { bytes: 10 * 1024 * 1024, perComment: 6 }
@@ -269,6 +271,8 @@ export function readAttachment(artifactId: string, id: string) {
 export function addComment(c: {
   artifactId: string, version: number, board?: string | null, anchor?: unknown, email: string,
   kind: 'person' | 'model', body: string, parentId?: string | null, attachmentIds?: string[], size?: unknown,
+  /** A model reply records the version it was written against (the one it may just have published). */
+  atVersion?: number,
 }) {
   const body = (c.body ?? '').trim()
   const attachmentIds = [...new Set(c.attachmentIds ?? [])]
@@ -287,8 +291,9 @@ export function addComment(c: {
     size = null // a reply belongs to its thread's size
   }
   const id = randomUUID()
-  db.prepare('INSERT INTO comments (id, artifact_id, version, board, anchor, author_email, author_kind, body, parent_id, created_at, size) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)')
-    .run(id, c.artifactId, version, board ?? null, anchor ? JSON.stringify(anchor) : null, c.email, c.kind, body, c.parentId ?? null, now(), size)
+  const atVersion = c.parentId && c.kind === 'model' && Number.isInteger(c.atVersion) ? c.atVersion! : null
+  db.prepare('INSERT INTO comments (id, artifact_id, version, board, anchor, author_email, author_kind, body, parent_id, created_at, size, at_version) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)')
+    .run(id, c.artifactId, version, board ?? null, anchor ? JSON.stringify(anchor) : null, c.email, c.kind, body, c.parentId ?? null, now(), size, atVersion)
   if (attachmentIds.length) {
     const claim = db.prepare('UPDATE comment_attachments SET comment_id = ? WHERE id = ? AND artifact_id = ? AND comment_id IS NULL')
     for (const a of attachmentIds) {

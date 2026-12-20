@@ -127,6 +127,7 @@ The owner can edit boards in the viewer (select, retype text, change styles, add
 People comment on the page; threads anchor to a board + element (CSS path + text fingerprint).
 Comments can carry pasted images/files (the attachments field); fetch one with read_comment_attachment. Use read_comments to see open threads, wait_for_comments (long-poll, loop it) to react to new ones as they arrive, reply_comment to answer, resolve_comment when handled.
 Comments belong to the version they were made on; the viewer re-locates them on newer versions. A comment's \`size\` is the screen size the reviewer had selected (desktop, laptop 1440x900, tablet 820x1180 or mobile 390x844; empty on older comments): check the layout at that size before you answer.
+Publish the change first, then reply: the reply is stored with the live version and shows the reviewer a "Changed in vN" card with before and after, a Compare button, and Looks good / Not yet.
 `
 
 const text = (value: unknown) => ({ content: [{ type: 'text' as const, text: typeof value === 'string' ? value : JSON.stringify(value, null, 2) }] })
@@ -356,7 +357,7 @@ export function buildMcpServer(origin: string, scopes: string[] = []) {
     inputSchema: { id: z.string(), comment_id: z.string(), body: z.string().min(1).max(5000) },
   }, ({ id, comment_id, body }) => {
     const a = requireArtifact(id)
-    return text({ id: addComment({ artifactId: id, version: a.current_version, email: 'claude', kind: 'model', body, parentId: comment_id }) })
+    return text({ id: addComment({ artifactId: id, version: a.current_version, email: 'claude', kind: 'model', body, parentId: comment_id, atVersion: a.current_version }) })
   })
 
   server.registerTool('resolve_comment', {
