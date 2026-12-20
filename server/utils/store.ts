@@ -72,8 +72,8 @@ export function readFile(id: string, version: number, path: string) {
 
 export function listVersions(id: string) {
   return useDb()
-    .prepare('SELECT version, label, created_at FROM versions WHERE artifact_id = ? ORDER BY version DESC')
-    .all(id) as unknown as { version: number, label: string | null, created_at: string }[]
+    .prepare('SELECT version, label, created_at, restored_from FROM versions WHERE artifact_id = ? ORDER BY version DESC')
+    .all(id) as unknown as { version: number, label: string | null, created_at: string, restored_from: number | null }[]
 }
 
 /**
@@ -151,6 +151,31 @@ export function publish(opts: {
     db.exec('ROLLBACK')
     throw e
   }
+}
+
+/**
+ * Makes an earlier version the live one by publishing its files as a new version (versions never change or vanish, so
+ * every other version stays in the menu). Nothing else is touched; the new version remembers which one it copies.
+ */
+export function makeLive(id: string, version: number, baseVersion: number): { version: number } {
+  const a = requireArtifact(id)
+  if (baseVersion !== a.current_version) throw createError({ statusCode: 409, statusMessage: `Changed elsewhere (live version is ${a.current_version}).` })
+  if (!Number.isInteger(version) || version < 1 || version >= a.current_version) throw createError({ statusCode: 400, statusMessage: 'Pick an earlier version.' })
+  const files = listFiles(id, version)
+  if (!files.length) throw createError({ statusCode: 404, statusMessage: `v${version} does not exist` })
+  // Already live in effect: the newest version is a copy of this one, and nothing was published after it.
+  const live = useDb().prepare('SELECT restored_from FROM versions WHERE artifact_id = ? AND version = ?').get(id, a.current_version) as { restored_from: number | null } | undefined
+  if (live?.restored_from === version) throw createError({ statusCode: 409, statusMessage: `v${version} is already live.` })
+  const copy = files.map((f) => {
+    const file = readFile(id, version, f.path)!
+    return { path: f.path, content: file.content.toString('base64'), encoding: 'base64' as const }
+  })
+  const label = `Restored from v${version}`
+  const pub = publish({
+    id, baseVersion: a.current_version, files: copy, replace: true, label,
+    inTransaction: (aid, v) => { useDb().prepare('UPDATE versions SET restored_from = ? WHERE artifact_id = ? AND version = ?').run(version, aid, v) },
+  })
+  return { version: pub.version }
 }
 
 export type TextEdit = { old_text: string, new_text: string }

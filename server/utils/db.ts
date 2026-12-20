@@ -160,6 +160,9 @@ export function useDb(): DatabaseSync {
   // The screen size a comment was written at (a preset key, see shared/viewport.ts); null on older comments.
   const cc = db.prepare('PRAGMA table_info(comments)').all() as { name: string }[]
   if (!cc.some(x => x.name === 'size')) db.exec('ALTER TABLE comments ADD COLUMN size TEXT')
+  // A version made by "Make live" on an older one carries the number of the version it copies.
+  const vc = db.prepare('PRAGMA table_info(versions)').all() as { name: string }[]
+  if (!vc.some(x => x.name === 'restored_from')) db.exec('ALTER TABLE versions ADD COLUMN restored_from INTEGER')
   ensureWorkspaceSchema(db)
   ensureImportSchema(db)
   return db
