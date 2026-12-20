@@ -15,6 +15,8 @@ const props = defineProps<{
   roots: Comment[]
   repliesOf: (id: string) => Comment[]
   selectedId: string | null
+  /** The thread whose pin or row the pointer is on. */
+  hoverId?: string | null
   located: Record<string, boolean>
   version: number
   reviewing: boolean
@@ -32,7 +34,7 @@ const props = defineProps<{
 }>()
 const showResolved = defineModel<boolean>('showResolved', { required: true })
 const scope = defineModel<'all' | 'board'>('scope', { required: true })
-const emit = defineEmits<{ select: [id: string], hide: [], comment: [body: string], reply: [body: string], resolve: [], saveEmail: [email: string], context: [comment: Comment] }>()
+const emit = defineEmits<{ select: [id: string], hover: [id: string | null], hide: [], comment: [body: string], reply: [body: string], resolve: [], saveEmail: [email: string], context: [comment: Comment] }>()
 
 const nameOf = (path: string | null | undefined) => (path ? props.boardTitles[path] ?? '' : '')
 const activeName = computed(() => nameOf(props.activeBoard))
@@ -56,12 +58,27 @@ const target = computed(() => {
 
 const body = ref('')
 const email = ref('')
+const failed = ref(false)
 function send() {
   const text = body.value.trim()
   if (!text || props.busy) return
+  failed.value = false
   emit(target.value.reply ? 'reply' : 'comment', text)
-  body.value = ''
 }
+// The text stays in the field until the server has it; a failed send keeps it and offers a retry.
+watch(() => props.busy, (now, was) => {
+  if (!was || now) return
+  if (props.error) failed.value = true
+  else { body.value = ''; failed.value = false }
+})
+const mac = import.meta.client && /Mac|iPhone|iPad/.test(navigator.platform)
+
+// A selected thread (clicked in the list or on its pin) scrolls into view in the panel.
+const rootEl = ref<HTMLElement>()
+watch(() => props.selectedId, (id) => {
+  if (!id) return
+  nextTick(() => rootEl.value?.querySelector<HTMLElement>(`[data-thread="${CSS.escape(id)}"]`)?.scrollIntoView({ block: 'nearest', behavior: 'smooth' }))
+})
 const emptyText = computed(() => {
   if (props.scoped && scope.value === 'board' && shown.value.length) return activeName.value ? `No ${showResolved.value ? '' : 'open '}threads on ${activeName.value}.` : 'Select a board to see its threads.'
   if (!props.canComment && !props.needsEmail) return 'No comments yet.'
@@ -70,7 +87,7 @@ const emptyText = computed(() => {
 </script>
 
 <template>
-  <div class="panel">
+  <div ref="rootEl" class="panel">
     <header class="head">
       <h2 class="text-sm font-semibold">{{ reviewing ? 'Review' : 'Comments' }}</h2>
       <Badge variant="secondary" class="tabular-nums">{{ openCount }} open</Badge>
@@ -91,7 +108,10 @@ const emptyText = computed(() => {
 
     <label class="flex items-center gap-2 px-1 pb-1 text-sm text-muted-foreground"><Checkbox v-model="showResolved" /> Show resolved</label>
     <p v-if="!list.length" class="muted empty">{{ emptyText }}</p>
-    <div v-for="c in list" :key="c.id" class="row" :data-thread="c.id">
+    <div
+      v-for="c in list" :key="c.id" class="row" :class="{ linked: hoverId === c.id }" :data-thread="c.id"
+      @pointerenter="emit('hover', c.id)" @pointerleave="emit('hover', null)" @focusin="emit('hover', c.id)" @focusout="emit('hover', null)"
+    >
       <Button
         variant="ghost"
         class="item h-auto whitespace-normal"
@@ -128,12 +148,13 @@ const emptyText = computed(() => {
           v-model="body" class="min-h-16 resize-y" rows="2" :placeholder="target.placeholder" :aria-label="target.label"
           @keydown.meta.enter.prevent="send" @keydown.ctrl.enter.prevent="send"
         />
+        <p class="keys" data-keys><kbd>{{ mac ? '⌘' : 'Ctrl' }}</kbd> <kbd>Enter</kbd> sends</p>
         <div class="flex flex-wrap justify-end gap-2">
           <Button v-if="selected" size="sm" variant="ghost" @click="emit('resolve')">{{ selected.resolved ? 'Reopen' : 'Resolve' }}</Button>
-          <Button size="sm" :disabled="!body.trim() || busy" @click="send">{{ target.reply ? 'Reply' : 'Comment' }}</Button>
+          <Button size="sm" :disabled="!body.trim() || busy" @click="send">{{ failed ? 'Retry' : target.reply ? 'Reply' : 'Comment' }}</Button>
         </div>
       </template>
-      <p v-if="error" class="text-xs text-destructive" role="alert">{{ error }}</p>
+      <p v-if="error" class="text-xs text-destructive" role="alert">{{ failed ? `${error.replace(/[.!\s]+$/, '')}. Your text is still here.` : error }}</p>
     </div>
   </div>
 </template>
@@ -142,7 +163,10 @@ const emptyText = computed(() => {
 .panel { flex: 1 0 auto; display: flex; flex-direction: column; gap: 6px; }
 .head { display: flex; align-items: center; gap: 8px; padding: 0 2px 4px; }
 .empty { margin: 8px 4px; }
-.row { display: grid; gap: 2px; }
+.row { display: grid; gap: 2px; border-radius: 10px; }
+.row.linked .item:not(.selected) { background: var(--hover); }
+.keys { margin: 0; font-size: 12px; color: var(--muted-foreground); }
+.keys kbd { font: inherit; border: 1px solid var(--line); border-radius: 4px; padding: 0 4px; background: var(--panel); }
 .chip { justify-self: start; margin: 0 0 4px 40px; border-radius: 999px; }
 .item { display: flex; justify-content: flex-start; gap: 10px; align-items: flex-start; text-align: left; border: 1px solid transparent; background: transparent; border-radius: 10px; padding: 8px; cursor: pointer; width: 100%; }
 .item:hover { background: var(--hover); }

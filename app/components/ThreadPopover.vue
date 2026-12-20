@@ -84,13 +84,20 @@ function onPaste(e: ClipboardEvent) {
 
 const canSend = computed(() => !props.busy && !uploading.value && (!!body.value.trim() || staged.value.length > 0))
 
+const failed = ref(false)
 function send() {
   const text = body.value.trim()
   if (!canSend.value) return
+  failed.value = false
   emit(props.mode === 'draft' ? 'submit' : 'reply', text, staged.value.map(a => a.id))
-  body.value = ''
-  staged.value = []
 }
+// The text stays in the field until the server has it; a failed send keeps text and files and offers a retry.
+watch(() => props.busy, (now, was) => {
+  if (!was || now) return
+  if (props.error) failed.value = true
+  else { body.value = ''; staged.value = []; failed.value = false }
+})
+const mac = import.meta.client && /Mac|iPhone|iPad/.test(navigator.platform)
 </script>
 
 <template>
@@ -144,15 +151,16 @@ function send() {
         </div>
         <span v-if="uploading" class="muted">Uploading…</span>
       </div>
+      <p class="keys" data-keys><template v-if="mode === 'draft'"><kbd>Esc</kbd> discards · </template><kbd>{{ mac ? '⌘' : 'Ctrl' }}</kbd> <kbd>Enter</kbd> sends</p>
       <div class="row">
-        <Button size="sm" :disabled="!canSend" @click="send">{{ mode === 'draft' ? 'Comment' : 'Reply' }}</Button>
+        <Button size="sm" :disabled="!canSend" @click="send">{{ failed ? 'Retry' : mode === 'draft' ? 'Comment' : 'Reply' }}</Button>
         <Button v-if="mode === 'thread' && thread" size="sm" variant="outline" @click="emit('resolve')">{{ thread.resolved ? 'Reopen' : 'Resolve' }}</Button>
         <Button v-if="mode === 'draft'" size="sm" variant="outline" @click="emit('close')">Cancel</Button>
       </div>
     </template>
     <p v-else class="muted">This link is view-only.</p>
 
-    <p v-if="error || localError" class="err" role="alert">{{ error || localError }}</p>
+    <p v-if="error || localError" class="err" role="alert">{{ error && failed ? `${error.replace(/[.!\s]+$/, '')}. Your text is still here.` : error || localError }}</p>
   </div>
 </template>
 
@@ -167,6 +175,8 @@ function send() {
 .meta { display: flex; gap: 8px; font-size: 13px; }
 .row { display: flex; gap: 8px; flex-wrap: wrap; }
 .gate { display: grid; gap: 8px; }
+.keys { margin: 0; font-size: 12px; color: var(--muted-foreground); }
+.keys kbd { font: inherit; border: 1px solid var(--border); border-radius: 4px; padding: 0 4px; background: var(--card, transparent); }
 .staged { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; }
 .chip { display: flex; align-items: center; gap: 6px; max-width: 100%; border: 1px solid var(--border); border-radius: var(--radius-md); padding: 3px 4px 3px 4px; font-size: 12px; }
 .chip img { width: 28px; height: 28px; object-fit: cover; border-radius: 4px; }

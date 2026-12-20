@@ -521,9 +521,11 @@ const selected = computed(() => roots.value.find(c => c.id === selectedId.value)
 // ---- modes: View, Edit, Review ------------------------------------------------------------------
 // Review is comment mode with the comments panel open; leaving it puts the panel back the way it was.
 const mode = computed<ViewerMode>(() => (editMode.value ? 'edit' : commentMode.value ? 'review' : 'view'))
+// Whoever can open the page can look at Review (outlines, existing threads); writing needs canReview.
 const canReview = computed(() => canComment.value || needsEmail.value)
+const canInspect = computed(() => !!data.value)
 const editBlocked = computed(() => !isLive.value || presenting.value)
-function modeAllowed(m: ViewerMode) { return m === 'view' || (m === 'edit' ? isOwner.value && !editBlocked.value : canReview.value) }
+function modeAllowed(m: ViewerMode) { return m === 'view' || (m === 'edit' ? isOwner.value && !editBlocked.value : canInspect.value) }
 let panelBeforeReview: boolean | null = null
 watch(commentMode, (on) => {
   if (on) { panelBeforeReview = sidebarOpen.value; sidebarOpen.value = true }
@@ -640,7 +642,21 @@ async function commentOnBoard(body: string) {
   } catch (e: any) { formError.value = e?.statusMessage ?? 'Could not post' } finally { busy.value = false }
 }
 
+// Without write access Review still outlines elements; a click says who to ask instead of opening a composer.
+const noAccess = ref(false)
+let noAccessTimer: ReturnType<typeof setTimeout> | undefined
+function showNoAccess() {
+  noAccess.value = true
+  clearTimeout(noAccessTimer)
+  noAccessTimer = setTimeout(() => (noAccess.value = false), 4000)
+}
+onBeforeUnmount(() => clearTimeout(noAccessTimer))
+
+/** The thread under the pointer, in the panel or on a pin: both light up together. */
+const hoverId = ref<string | null>(null)
+
 function onTarget(t: { board: string, anchor: Anchor }) {
+  if (!canReview.value) return showNoAccess()
   draft.value = t
   lastBoard.value = t.board
   selectedId.value = null
@@ -1039,7 +1055,7 @@ useHead(() => ({ title: data.value ? `${data.value.artifact.title} · Artifact H
           <span v-else-if="sizeHint" class="hide-sm whitespace-nowrap px-2 text-xs text-muted-foreground" role="status">{{ sizeHint }}</span>
         </template>
         <ReviewModeSwitch
-          :mode="mode" :can-edit="isOwner" :edit-disabled="editBlocked" :can-review="canReview"
+          :mode="mode" :can-edit="isOwner" :edit-disabled="editBlocked" :can-review="canInspect"
           :edit-title="isLive ? 'Edit this board visually' : 'Switch to the live version to edit'" @update:mode="setMode"
         />
         <IconBtn label="Present" :disabled="editMode" @click="present"><Play /></IconBtn>
@@ -1090,11 +1106,13 @@ useHead(() => ({ title: data.value ? `${data.value.artifact.title} · Artifact H
         :drag-mode="dragMode"
         :sizes="sizeByBoard"
         :selected-id="selectedId"
+        :hover-id="hoverId"
         :draft="draft"
         :rpc="rpc"
         :hello="hello"
         @target="onTarget"
         @select="select"
+        @hover="(id: string | null) => (hoverId = id)"
         @deselect="deselect"
         @escape="onEscape"
         @focus-change="onFocusChange"
@@ -1123,7 +1141,7 @@ useHead(() => ({ title: data.value ? `${data.value.artifact.title} · Artifact H
       />
       <CanvasToolbar v-if="editMode && hasBoards && !canvasRef?.focusBoard && !presenting" v-model:tool="tool" :tool-lock="toolLock" @tool-lock="(l) => (toolLock = l)" />
       <Button v-if="presenting && !data.canvas?.boards" class="exit-present" variant="secondary" size="icon-sm" aria-label="Exit presentation (Esc)" title="Exit (Esc)" @click="endPresent"><X /></Button>
-      <div v-if="commentMode && !draft && !presenting && !compare" class="hint" role="status">Click anything on the page to comment on it</div>
+      <div v-if="commentMode && !draft && !presenting && !compare" class="hint" :class="{ denied: noAccess }" role="status" data-hint>{{ noAccess ? 'Ask the owner for comment access' : canReview ? 'Click anything on the page to comment on it' : 'Read-only: you can look at comments, not add them' }}</div>
 
       <ThreadPopover
         v-if="popoverOpen && !presenting && !editMode && !compare"
@@ -1213,6 +1231,7 @@ useHead(() => ({ title: data.value ? `${data.value.artifact.title} · Artifact H
         :roots="roots"
         :replies-of="repliesOf"
         :selected-id="selectedId"
+        :hover-id="hoverId"
         :located="located"
         :version="data.artifact.version"
         :reviewing="mode === 'review'"
@@ -1225,6 +1244,7 @@ useHead(() => ({ title: data.value ? `${data.value.artifact.title} · Artifact H
         :busy="busy"
         :error="draft ? '' : formError"
         @select="select"
+        @hover="(id: string | null) => (hoverId = id)"
         @hide="sidebarOpen = false"
         @comment="commentOnBoard"
         @reply="reply"

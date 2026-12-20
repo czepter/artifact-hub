@@ -13,5 +13,6 @@ export { page, shot, single, canvas, B, api, out, browser, logs }
 if (which === 't1') await (await import('./t1.mjs')).run({ page, shot, single, canvas, B, api, logs })
 if (which === 't1c') await (await import('./t1-comments.mjs')).run({ page, shot, single, canvas, B, api, logs })
 if (which === 't2') await (await import('./t2.mjs')).run({ page, shot, single, canvas, B, api, logs })
+if (which === 't4') await (await import('./t4.mjs')).run({ page, shot, single, canvas, B, api, logs })
 await browser.close()
 if (logs.length) console.log(logs.join('\n'))

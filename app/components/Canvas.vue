@@ -33,6 +33,8 @@ const props = defineProps<{
   /** Screen-size preset per board path; a board without an entry is shown at Desktop. */
   sizes?: Record<string, SizeKey>
   selectedId: string | null
+  /** The thread the pointer is over in the panel (or the pin under the pointer): its pin and row light up together. */
+  hoverId?: string | null
   draft: { board: string, anchor: Anchor } | null
   /** Performs window.artifact storage calls on behalf of a frame (runs with the viewer's session). */
   rpc: (req: { op: string, scope: string, key?: unknown, value?: unknown, prefix?: unknown }) => Promise<unknown>
@@ -41,6 +43,7 @@ const props = defineProps<{
 const emit = defineEmits<{
   target: [payload: { board: string, anchor: Anchor }]
   select: [id: string]
+  hover: [id: string | null]
   deselect: []
   escape: []
   pinsChanged: [located: Record<string, boolean>]
@@ -1040,6 +1043,8 @@ const draftPos = computed(() => {
 
 const visiblePins = computed(() => props.data.comments.filter(c => !c.parent_id && pins[c.id] && (!focusBoard.value || c.board === focusBoard.value)))
 const numbers = computed(() => new Map(props.data.comments.filter(x => !x.parent_id).map((c, i) => [c.id, i + 1])))
+/** An unsent marker already carries the number it will get: the next free one. */
+const draftNumber = computed(() => numbers.value.size + 1)
 const view = computed(() => ({ tx: tx.value, ty: ty.value, k: k.value }))
 const getView = () => view.value // a function, so the minimap (not this render) tracks the pan
 // Pan/zoom is written straight to the DOM so wheel events do not re-render this component.
@@ -1235,14 +1240,20 @@ watch(isCanvas, () => nextTick(() => fit()))
         :key="c.id"
         class="pin"
         data-ki
-        :class="{ selected: selectedId === c.id, resolved: c.resolved }"
+        :class="{ selected: selectedId === c.id, resolved: c.resolved, linked: hoverId === c.id }"
         :style="{ '--ki': kiNow(), left: pins[c.id]!.x + 'px', top: pins[c.id]!.y + 'px', transform: `translate(-50%, -100%) scale(var(--ki))` }"
-        :aria-label="`Open comment ${numbers.get(c.id)} by ${c.author_email}`"
+        :aria-label="`Comment ${numbers.get(c.id)}, ${c.resolved ? 'resolved' : 'open'}`"
+        :aria-pressed="selectedId === c.id"
+        :data-pin="c.id"
         @click.stop="emit('select', c.id)"
+        @pointerenter="emit('hover', c.id)"
+        @pointerleave="emit('hover', null)"
+        @focus="emit('hover', c.id)"
+        @blur="emit('hover', null)"
       >
         <span>{{ numbers.get(c.id) }}</span>
       </Button>
-      <span v-if="draftPos" class="pin draft" data-ki :style="{ '--ki': kiNow(), left: draftPos.x + 'px', top: draftPos.y + 'px', transform: `translate(-50%, -100%) scale(var(--ki))` }"><span>+</span></span>
+      <span v-if="draftPos" class="pin draft" data-ki data-pin-draft role="img" :aria-label="`Comment ${draftNumber}, not sent yet`" :style="{ '--ki': kiNow(), left: draftPos.x + 'px', top: draftPos.y + 'px', transform: `translate(-50%, -100%) scale(var(--ki))` }"><span>{{ draftNumber }}</span></span>
     </div>
 
     <CanvasMinimap v-if="showMinimap" :items="mapItems" :get-view="getView" :size="size" @jump="(x, y) => centerOn(x, y)" />
@@ -1313,7 +1324,10 @@ watch(isCanvas, () => nextTick(() => fit()))
 .pin > span { rotate: 45deg; }
 .pin.selected { background: var(--fg); outline: 3px solid var(--brand); }
 .pin.resolved { background: #8a8f98; opacity: .7; }
-.pin.draft { background: var(--brand); opacity: .85; pointer-events: none; }
+.pin.linked:not(.selected) { outline: 3px solid color-mix(in srgb, var(--brand) 45%, transparent); opacity: 1; }
+.pin:focus-visible { outline: 3px solid var(--fg); outline-offset: 2px; }
+/* Not sent yet: a white marker with a blue ring, so it reads as a proposal rather than a thread. */
+.pin.draft { background: #fff; color: var(--brand); border-color: var(--brand); pointer-events: none; }
 .zoom { position: absolute; right: 12px; bottom: 12px; width: fit-content; }
 .focusbar { z-index: 6; position: absolute; left: 50%; bottom: 14px; transform: translateX(-50%); display: flex; align-items: center; gap: 4px; background: rgb(28 27 25 / .88); color: #fff; border-radius: 999px; padding: 4px; backdrop-filter: blur(8px); box-shadow: 0 6px 24px rgb(0 0 0 / .35); max-width: calc(100% - 24px); opacity: .92; transition: opacity .2s; }
 .focusbar:hover { opacity: 1; }
