@@ -107,7 +107,7 @@ export async function run({ page, shot, B, api, ctx }) {
 
   // Same size in both frames: pick Mobile while comparing
   await page.goto(`${B}/a/${a.id}`); await page.waitForSelector('[aria-label="Version"]'); await page.waitForTimeout(800)
-  await page.click('[aria-label="Screen size"] >> text=Mobile'); await page.waitForTimeout(300)
+  await page.click('[data-viewport]'); await page.click('[role="menuitemradio"]:has-text("Mobile")'); await page.waitForTimeout(300)
   await openMenu(); await page.click('[data-compare-item]'); await page.waitForSelector('[data-compare]'); await page.waitForTimeout(1500)
   const ms = await page.$$eval('[data-compare] iframe', els => els.map(e => `${e.clientWidth}x${e.clientHeight}`))
   ok('both frames are laid out at the chosen size', ms.join() === '390x844,390x844', ms.join())

@@ -1,3 +1,5 @@
+> The size control is now a menu and the chip reads "Laptop · v4": see [P2-viewer-shell.md](P2-viewer-shell.md). The rest of this note still applies.
+
 # T1: screen sizes
 
 A segmented switch in the viewer bar: Desktop (fills the window), Laptop 1440 × 900, Tablet 820 × 1180, Mobile 390 × 844.
