@@ -10,7 +10,6 @@ const fileInput = ref<{ $el: HTMLInputElement }>()
 const busy = ref(false)
 const msg = ref('')
 const creator = useNewCanvas()
-const errOf = (e: any, fallback: string) => e?.data?.statusMessage ?? e?.statusMessage ?? fallback
 
 async function newCanvas() {
   busy.value = true
@@ -24,19 +23,13 @@ async function importZip(e: Event) {
   if (!file) return
   busy.value = true
   msg.value = ''
-  try {
-    const r = await $fetch<{ url: string }>('/api/artifacts/import', {
-      method: 'POST', body: file, headers: { 'content-type': 'application/zip' },
-      query: { title: file.name.replace(/\.zip$/i, ''), workspace: props.workspace },
-    })
-    await navigateTo(r.url, { external: true })
-  } catch (err) { msg.value = errOf(err, 'Import failed') } finally { busy.value = false }
+  try { await creator.importZip(file, props.workspace); msg.value = creator.msg.value } finally { busy.value = false }
 }
 defineExpose({ msg })
 </script>
 
 <template>
-  <Button size="sm" :disabled="busy" @click="newCanvas"><Plus />New canvas</Button>
+  <Button size="sm" :disabled="busy" @click="newCanvas"><Plus />New artifact</Button>
   <Button variant="ghost" size="sm" :disabled="busy" @click="fileInput?.$el.click()"><Upload />{{ busy ? 'Working…' : 'Import .zip' }}</Button>
   <Input ref="fileInput" type="file" accept=".zip,application/zip" class="hidden" :disabled="busy" @change="importZip" />
   <Alert v-if="msg" variant="destructive" class="fixed bottom-4 left-1/2 z-30 w-auto max-w-sm -translate-x-1/2" role="alert"><AlertDescription>{{ msg }}</AlertDescription></Alert>

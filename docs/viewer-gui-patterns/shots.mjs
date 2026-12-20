@@ -15,6 +15,7 @@ if (which === 't1c') await (await import('./t1-comments.mjs')).run({ page, shot,
 if (which === 't2') await (await import('./t2.mjs')).run({ page, shot, single, canvas, B, api, logs })
 if (which === 'p1') await (await import('./p1.mjs')).run({ page, shot, single, canvas, B, api, logs, browser })
 if (which === 'p2') await (await import('./p2.mjs')).run({ page, shot, single, canvas, B, api, logs, browser })
+if (which === 'p4') await (await import('./p4.mjs')).run({ page, shot, single, canvas, B, api, logs, browser })
 if (which === 't4') await (await import('./t4.mjs')).run({ page, shot, single, canvas, B, api, logs })
 if (which === 't3') await (await import('./t3.mjs')).run({ page, shot, single, canvas, B, api, logs })
 await browser.close()
