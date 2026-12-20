@@ -2,7 +2,7 @@
 import { Button } from '@/components/ui/button'
 
 // What a board frame shows instead of its page: a skeleton while it loads, a message when it could not.
-defineProps<{ kind: 'loading' | 'error', message?: string }>()
+withDefaults(defineProps<{ kind: 'loading' | 'error', message?: string, retryable?: boolean }>(), { retryable: true })
 defineEmits<{ retry: [] }>()
 </script>
 
@@ -16,7 +16,7 @@ defineEmits<{ retry: [] }>()
     </template>
     <div v-else class="msg">
       <p class="font-medium">{{ message || 'This page could not be loaded.' }}</p>
-      <Button size="sm" variant="outline" @click="$emit('retry')">Retry</Button>
+      <Button v-if="retryable" size="sm" variant="outline" @click="$emit('retry')">Retry</Button>
     </div>
   </div>
 </template>

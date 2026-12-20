@@ -6,7 +6,7 @@ import { Badge } from '@/components/ui/badge'
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card'
 import { AlertDialog, AlertDialogAction, AlertDialogCancel, AlertDialogContent, AlertDialogDescription, AlertDialogFooter, AlertDialogHeader, AlertDialogTitle } from '@/components/ui/alert-dialog'
 import { Popover, PopoverAnchor, PopoverContent, PopoverTrigger } from '@/components/ui/popover'
-import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select'
+import { Select, SelectContent, SelectItem, SelectSeparator, SelectTrigger, SelectValue } from '@/components/ui/select'
 import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip'
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuLabel, DropdownMenuSeparator, DropdownMenuTrigger } from '@/components/ui/dropdown-menu'
 import type { Anchor, Comment, ViewData, EditSel, PageMenu } from '~/types'
@@ -52,7 +52,8 @@ interface CanvasApi {
 const data = ref<ViewData | null>(null)
 const error = ref<{ status: number, message: string } | null>(null)
 const pinnedVersion = ref<number | null>(null)
-const versionKey = computed<string>({ get: () => (pinnedVersion.value ? String(pinnedVersion.value) : 'live'), set: (v) => { pinnedVersion.value = v === 'live' ? null : Number(v) } })
+const COMPARE = '__compare'
+const versionKey = computed<string>({ get: () => (pinnedVersion.value ? String(pinnedVersion.value) : 'live'), set: (v) => { if (v === COMPARE) startCompare(); else pinnedVersion.value = v === 'live' ? null : Number(v) } })
 const commentMode = ref(false)
 const draft = ref<{ board: string, anchor: Anchor } | null>(null)
 const selectedId = ref<string | null>(null)
@@ -582,6 +583,44 @@ const sizeNote = computed(() => {
 })
 const sizeHint = computed(() => (hasBoards.value && !canvasRef.value?.focusBoard && currentSize.value !== DEFAULT_SIZE ? 'Open the board to see it at this size' : ''))
 
+// ---- version compare: the earlier version next to the chosen one -----------------------------------
+const compare = ref<{ from: number, to: number } | null>(null)
+const compareNotice = ref('')
+/** The question is open while `makeLiveAsk` is set; the version stays for the answer, which arrives as the dialog closes. */
+const makeLiveAsk = ref<number | null>(null)
+const makeLiveVersion = ref(0)
+/** The version before the one on screen, for "Compare with previous". */
+const previousVersion = computed(() => {
+  const at = data.value?.artifact.version ?? 0
+  return Math.max(0, ...(data.value?.versions ?? []).map(v => v.version).filter(v => v < at)) || null
+})
+function startCompare(to?: number, from?: number) {
+  const d = data.value
+  if (!d) return
+  const target = to ?? d.artifact.version
+  const before = from ?? Math.max(0, ...d.versions.map(v => v.version).filter(v => v < target))
+  if (!before) return
+  closePopover()
+  compareNotice.value = ''
+  compare.value = { from: before, to: target }
+}
+function comparePair(to: number) {
+  const before = Math.max(0, ...(data.value?.versions ?? []).map(v => v.version).filter(v => v < to))
+  if (before) compare.value = { from: before, to }
+  compareNotice.value = ''
+}
+async function makeLive() {
+  const v = makeLiveVersion.value
+  const d = data.value
+  if (!v || !d) return
+  try {
+    const r = await $fetch<{ version: number }>(`/api/artifacts/${d.artifact.id}/make-live`, { method: 'POST', body: { version: v, baseVersion: d.artifact.live } })
+    compareNotice.value = `v${v} is live as v${r.version}`
+    void invalidate('artifacts', 'dashboard')
+    await load()
+  } catch (e: any) { compareNotice.value = errText(e, 'Could not make this version live') }
+}
+
 /** Open threads per board, for the count next to each board title on the canvas. */
 const openByBoard = computed(() => {
   const m: Record<string, number> = {}
@@ -768,6 +807,7 @@ function onEscape() {
 function onDocKey(e: KeyboardEvent) {
   if ((e.target as HTMLElement)?.closest?.('[role="menu"]')) return // an open menu owns the keyboard
   if (e.ctrlKey && !e.metaKey && !e.altKey && !e.shiftKey && onSizeKey(e.key) && !(e.target as HTMLElement)?.closest('input, textarea, select, [contenteditable]')) e.preventDefault()
+  if (compare.value) return // the compare view owns Esc and the arrows; nothing behind it reacts
   if (e.key === 'Escape' && commentMode.value && !(e.target as HTMLElement)?.closest('input, textarea, select, [contenteditable]')) onEscape()
   if (e.key === 'Escape') { closeMenu(); if (renaming.value) renaming.value = false; endPresent() }
   if (editMode.value && (e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'z' && !(e.target as HTMLElement)?.closest('input, textarea, select, [contenteditable]')) { e.preventDefault(); void undo() }
@@ -985,6 +1025,8 @@ useHead(() => ({ title: data.value ? `${data.value.artifact.title} · Artifact H
           <SelectContent>
             <SelectItem value="live">Live (v{{ data.artifact.live }})</SelectItem>
             <SelectItem v-for="v in data.versions" :key="v.version" :value="String(v.version)">v{{ v.version }}{{ v.label ? ` · ${v.label}` : '' }}</SelectItem>
+            <SelectSeparator />
+            <SelectItem :value="COMPARE" :disabled="!previousVersion" data-compare-item>Compare with previous<span v-if="!previousVersion" class="ml-2 text-xs text-muted-foreground">No earlier version</span></SelectItem>
           </SelectContent>
         </Select>
         <span v-if="!isLive" class="hide-sm text-xs text-muted-foreground">Viewing an older version</span>
@@ -1034,6 +1076,7 @@ useHead(() => ({ title: data.value ? `${data.value.artifact.title} · Artifact H
     </header>
 
     <main ref="stageRef" class="stage">
+      <div class="stage-body" :inert="!!compare" :aria-hidden="compare ? 'true' : undefined">
       <Canvas
         ref="canvasRef"
         :data="data"
@@ -1080,10 +1123,10 @@ useHead(() => ({ title: data.value ? `${data.value.artifact.title} · Artifact H
       />
       <CanvasToolbar v-if="editMode && hasBoards && !canvasRef?.focusBoard && !presenting" v-model:tool="tool" :tool-lock="toolLock" @tool-lock="(l) => (toolLock = l)" />
       <Button v-if="presenting && !data.canvas?.boards" class="exit-present" variant="secondary" size="icon-sm" aria-label="Exit presentation (Esc)" title="Exit (Esc)" @click="endPresent"><X /></Button>
-      <div v-if="commentMode && !draft && !presenting" class="hint" role="status">Click anything on the page to comment on it</div>
+      <div v-if="commentMode && !draft && !presenting && !compare" class="hint" role="status">Click anything on the page to comment on it</div>
 
       <ThreadPopover
-        v-if="popoverOpen && !presenting && !editMode"
+        v-if="popoverOpen && !presenting && !editMode && !compare"
         :key="draft ? 'draft' : selectedId!"
         class="popover"
         :ref-id="refId"
@@ -1107,6 +1150,13 @@ useHead(() => ({ title: data.value ? `${data.value.artifact.title} · Artifact H
         @save-email="saveEmail"
         @context="applyContext"
         @close="closePopover"
+      />
+      </div>
+      <CompareView
+        v-if="compare"
+        :ref-id="refId" :data="data" :board="reviewBoard ?? 'index.html'" :from="compare.from" :to="compare.to" :size="currentSize"
+        :can-write="isOwner" :notice="compareNotice"
+        @close="compare = null" @pair="comparePair" @make-live="(v: number) => { makeLiveVersion = v; makeLiveAsk = v }"
       />
     </main>
 
@@ -1205,6 +1255,19 @@ useHead(() => ({ title: data.value ? `${data.value.artifact.title} · Artifact H
     </AlertDialogContent>
   </AlertDialog>
 
+  <AlertDialog :open="makeLiveAsk !== null" @update:open="(o: boolean) => { if (!o) makeLiveAsk = null }">
+    <AlertDialogContent>
+      <AlertDialogHeader>
+        <AlertDialogTitle>Make v{{ makeLiveVersion }} live?</AlertDialogTitle>
+        <AlertDialogDescription>Everyone with a link will see it. It is published as a new version, so nothing is lost: every version stays in the version menu.</AlertDialogDescription>
+      </AlertDialogHeader>
+      <AlertDialogFooter>
+        <AlertDialogCancel>Not now</AlertDialogCancel>
+        <AlertDialogAction @click="makeLive">Make v{{ makeLiveVersion }} live</AlertDialogAction>
+      </AlertDialogFooter>
+    </AlertDialogContent>
+  </AlertDialog>
+
   <CanvasCommandPalette v-model:open="paletteOpen" :commands="paletteCommands" />
 
   <PageContextMenu
@@ -1233,6 +1296,7 @@ useHead(() => ({ title: data.value ? `${data.value.artifact.title} · Artifact H
 .bar > .pill:last-child { margin-left: auto; }
 .pill { pointer-events: auto; display: flex; align-items: center; gap: 4px; padding: 4px 6px; min-width: 0; background: var(--panel); border: 1px solid var(--line); border-radius: 14px; box-shadow: 0 4px 18px rgb(0 0 0 / .14); }
 .stage { grid-column: 1; grid-row: 1; position: relative; min-width: 0; min-height: 0; overflow: hidden; }
+.stage-body { position: absolute; inset: 0; }
 .ghost { position: fixed; z-index: 1000; pointer-events: none; padding: 6px 12px; border-radius: 8px; background: var(--primary); color: var(--primary-foreground); font: 600 12px/1 system-ui, sans-serif; box-shadow: 0 6px 20px rgb(0 0 0 / .25); }
 .exit-present { position: absolute; top: 12px; right: 12px; z-index: 20; opacity: .6; transition: opacity .2s; }
 .exit-present:hover, .exit-present:focus-visible { opacity: 1; }

@@ -23,6 +23,8 @@ import {
  *   frame -> host  hub:ready | hub:layout | hub:target {anchor} | hub:located {items:[{id, rect|null}]} | hub:navigate {href, transition?} | hub:back | hub:tweaks-ready {defs, values}
  *                  hub:context-menu {x, y, anchor, text} (right-click: the host shows the menu) | hub:picked {req, anchor}
  *                  hub:size-key {digit} (Ctrl+1..4 pressed inside the page: the host picks a screen size)
+ *   host -> frame  hub:compare {enabled}   version compare: scrolling is reported (hub:scroll {x,y}) and ArrowLeft/ArrowRight/Escape go to the host (hub:key)
+ *                  hub:scroll-to {x,y}     scroll to this position without reporting it back
  * Unlike Open Design's own bridge (which only targets elements the agent tagged with data-od-id),
  * this one anchors to any element via a stable CSS path plus a text fingerprint.
  */
@@ -104,6 +106,8 @@ const BRIDGE = String.raw`<script data-hub-bridge>(function(){
   window.addEventListener('message', function(ev){
     var d = ev.data; if (!d || typeof d.type !== 'string' || ev.source !== window.parent) return;
     if (d.type === 'hub:nav-keys') navKeys = !!d.enabled;
+    if (d.type === 'hub:compare') comparing = !!d.enabled;
+    if (d.type === 'hub:scroll-to') { applied = { x: +d.x || 0, y: +d.y || 0 }; window.scrollTo(applied.x, applied.y); }
     if (d.type === 'hub:comment-mode') { enabled = !!d.enabled; document.documentElement.toggleAttribute('data-hub-comment-mode', enabled); if (!enabled) drawHover(null); }
     if (d.type === 'hub:pick') {
       var at = document.elementFromPoint(d.x, d.y) || document.body;
@@ -120,6 +124,18 @@ const BRIDGE = String.raw`<script data-hub-bridge>(function(){
     if (!ev.ctrlKey || ev.metaKey || ev.altKey || ev.shiftKey || !/^[1-4]$/.test(ev.key)) return;
     var t = ev.target; if (t && (t.isContentEditable || /^(INPUT|TEXTAREA|SELECT)$/.test(t.tagName))) return;
     ev.preventDefault(); post({ type: 'hub:size-key', digit: ev.key });
+  }, true);
+  // Version compare: two pages side by side scroll together. A page reports where it is scrolled to; the host tells the other one.
+  var comparing = false, applied = null;
+  window.addEventListener('scroll', function(){
+    if (!comparing) return;
+    if (applied && Math.abs(window.scrollX - applied.x) < 1 && Math.abs(window.scrollY - applied.y) < 1) return; // the echo of hub:scroll-to
+    applied = null; post({ type: 'hub:scroll', x: window.scrollX, y: window.scrollY });
+  }, { passive: true });
+  document.addEventListener('keydown', function(ev){
+    if (!comparing || ev.metaKey || ev.ctrlKey || ev.altKey || ['ArrowLeft', 'ArrowRight', 'Escape'].indexOf(ev.key) < 0) return;
+    var t = ev.target; if (t && (t.isContentEditable || /^(INPUT|TEXTAREA|SELECT)$/.test(t.tagName))) return;
+    ev.preventDefault(); post({ type: 'hub:key', key: ev.key });
   }, true);
   // In focus/present mode the viewer owns the arrow keys; forward them from inside the page (not while typing).
   document.addEventListener('keydown', function(ev){
