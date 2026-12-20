@@ -36,6 +36,11 @@ export function lineDiffCounts(a: string, b: string): LineCounts {
 
 export interface ChangedFile { path: string, status: 'added' | 'changed' | 'removed', added: number, removed: number }
 
+/** "+2 −1": lines added and removed over the changed files. */
+export function countsLabel(files: readonly ChangedFile[]): string {
+  return `+${files.reduce((n, f) => n + f.added, 0)} \u2212${files.reduce((n, f) => n + f.removed, 0)}`
+}
+
 /** "Changed in v5 · 1 file · +2 −1" */
 export function changeLabel(version: number, files: readonly ChangedFile[]): string {
   const added = files.reduce((n, f) => n + f.added, 0), removed = files.reduce((n, f) => n + f.removed, 0)

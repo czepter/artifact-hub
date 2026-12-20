@@ -26,6 +26,7 @@ import {
  *                  hub:review-key (C pressed inside the page: the host switches Review) | hub:blocked {on} (the pointer is over something that cannot be picked, e.g. an iframe)
  *   host -> frame  hub:compare {enabled}   version compare: scrolling is reported (hub:scroll {x,y}) and ArrowLeft/ArrowRight/Escape go to the host (hub:key)
  *                  hub:scroll-to {x,y}     scroll to this position without reporting it back
+ *                  hub:outline {selector, text}  green outline on that element and scroll to it (null selector clears it)
  * Unlike Open Design's own bridge (which only targets elements the agent tagged with data-od-id),
  * this one anchors to any element via a stable CSS path plus a text fingerprint.
  */
@@ -62,7 +63,21 @@ const BRIDGE = String.raw`<script data-hub-bridge>(function(){
     }
     return el;
   }
-  var tip = null, cursorStyle = null;
+  var tip = null, cursorStyle = null, outBox = null;
+  // Version compare: the element a thread is about gets a green outline in the newer page, and the page scrolls to it.
+  function showOutline(item){
+    if (!item) { if (outBox) outBox.style.display = 'none'; return; }
+    var el = find(item); if (!el) return;
+    if (!outBox) {
+      outBox = document.createElement('div');
+      outBox.setAttribute('data-hub-overlay', '');
+      outBox.style.cssText = 'position:absolute;pointer-events:none;z-index:2147483647;box-sizing:border-box;border:2px solid #1a7f37;border-radius:3px;background:rgba(26,127,55,.08)';
+      document.documentElement.appendChild(outBox);
+    }
+    var r = el.getBoundingClientRect();
+    outBox.style.display = 'block'; outBox.style.left = (r.left + window.scrollX) + 'px'; outBox.style.top = (r.top + window.scrollY) + 'px'; outBox.style.width = r.width + 'px'; outBox.style.height = r.height + 'px';
+    try { el.scrollIntoView({ block: 'center' }); } catch (_) {}
+  }
   // In Review the pointer is a crosshair everywhere on the page.
   function ensureCursor(){
     if (cursorStyle) return;
@@ -141,6 +156,7 @@ const BRIDGE = String.raw`<script data-hub-bridge>(function(){
     var d = ev.data; if (!d || typeof d.type !== 'string' || ev.source !== window.parent) return;
     if (d.type === 'hub:nav-keys') navKeys = !!d.enabled;
     if (d.type === 'hub:compare') comparing = !!d.enabled;
+    if (d.type === 'hub:outline') showOutline(d.selector ? { selector: d.selector, text: d.text || '' } : null);
     if (d.type === 'hub:scroll-to') { applied = { x: +d.x || 0, y: +d.y || 0 }; window.scrollTo(applied.x, applied.y); }
     if (d.type === 'hub:comment-mode') { enabled = !!d.enabled; if (enabled) ensureCursor(); document.documentElement.toggleAttribute('data-hub-comment-mode', enabled); if (!enabled) { drawHover(null); reportBlocked(false); armed = null; } }
     if (d.type === 'hub:pick') {
