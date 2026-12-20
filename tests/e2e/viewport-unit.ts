@@ -1,4 +1,4 @@
-import { DEFAULT_SIZE, SIZE_PRESETS, contextChip, fitScale, frameFor, frameLabel, isSizeKey, narrowNote, presetForDigit, presetOf, sizeName, sizeTitle } from '../../shared/viewport'
+import { DEFAULT_SIZE, SIZE_PRESETS, contextChip, fitNote, fitScale, frameCaption, frameFor, frameLabel, isSizeKey, menuLabel, narrowNote, presetForDigit, presetOf, sizeName, sizeTitle, zoomLabel } from '../../shared/viewport'
 let fails = 0
 const ok = (n: string, c: any, x: any = '') => { console.log(c ? 'PASS' : 'FAIL', n, c ? '' : JSON.stringify(x).slice(0, 400)); if (!c) fails++ }
 
@@ -15,7 +15,9 @@ ok('digits map to presets', presetForDigit('4')?.key === 'mobile' && presetForDi
 ok('names carry the width', sizeName(presetOf('mobile')) === 'Mobile 390' && sizeName(presetOf('desktop')) === 'Desktop')
 ok('tooltip names size and shortcut', sizeTitle(presetOf('mobile')) === 'Mobile 390 × 844 · Ctrl+4' && sizeTitle(presetOf('laptop')) === 'Laptop 1440 × 900 · Ctrl+2', sizeTitle(presetOf('laptop')))
 ok('desktop tooltip says it fills the window', /fills the window.*Ctrl\+1/.test(sizeTitle(presetOf('desktop'))))
-ok('chip: size and version', contextChip('mobile', 4) === 'Mobile 390 · v4' && contextChip('laptop', 12) === 'Laptop 1440 · v12' && contextChip('desktop', 3) === 'Desktop · v3')
+ok('chip: size and version', contextChip('mobile', 4) === 'Mobile · v4' && contextChip('laptop', 12) === 'Laptop · v12' && contextChip('desktop', 3) === 'Desktop · v3')
+ok('chip without a version is just the size', contextChip('tablet', null) === 'Tablet' && contextChip('tablet', 0) === 'Tablet')
+ok('menu entries carry the size, desktop says it fills', menuLabel(presetOf('laptop')) === 'Laptop · 1440 × 900' && menuLabel(presetOf('mobile')) === 'Mobile · 390 × 844' && menuLabel(presetOf('desktop')) === 'Desktop · fills')
 ok('chip: old comments without a size have none', contextChip(null, 4) === null && contextChip(undefined, 4) === null && contextChip('garbage', 4) === null)
 
 // --- frames
@@ -36,5 +38,15 @@ ok('a tall frame is scaled to the area minus the margin', Math.abs(k - (700 - 48
 ok('a wide frame is scaled by width', Math.abs(fitScale({ w: 1440, h: 400 }, { w: 1000, h: 800 }) - (1000 - 48) / 1440) < 1e-9)
 ok('a degenerate area leaves the scale at 1', fitScale({ w: 390, h: 844 }, { w: 0, h: 0 }) === 1 && fitScale({ w: 0, h: 0 }, win) === 1)
 ok('the zoom label reads size and percent', frameLabel({ w: 390, h: 844 }, 0.7) === '390 × 844 · 70 %' && frameLabel({ w: 390, h: 844 }, 0.7449) === '390 × 844 · 74 %')
+
+// --- frame caption and fit note
+ok('the caption names the preset, the laid-out size and the zoom', frameCaption(presetOf('laptop'), { w: 1440, h: 900 }, 0.7) === 'Laptop · 1440 × 900 · 70 %')
+ok('desktop is captioned with the size it fills', frameCaption(presetOf('desktop'), { w: 1076, h: 800 }, 1) === 'Desktop · 1076 × 800 · 100 %')
+ok('zoom label', zoomLabel(0.625) === '63 %' && zoomLabel(1) === '100 %')
+ok('no note at full size', fitNote(presetOf('mobile'), { w: 1000, h: 1000 }, 1) === '')
+ok('no note for desktop', fitNote(presetOf('desktop'), { w: 500, h: 300 }, 0.5) === '')
+ok('a window narrower than the preset says so', fitNote(presetOf('laptop'), { w: 900, h: 900 }, 0.6) === 'Window is smaller than 1440 px · showing 60 %', fitNote(presetOf('laptop'), { w: 900, h: 900 }, 0.6))
+ok('a window that is only too short says so', fitNote(presetOf('mobile'), { w: 1400, h: 600 }, 0.64) === 'Window is shorter than 844 px · showing 64 %', fitNote(presetOf('mobile'), { w: 1400, h: 600 }, 0.64))
+ok('both short: width is named', /smaller than 1440/.test(fitNote(presetOf('laptop'), { w: 700, h: 400 }, 0.4)))
 
 process.exit(fails ? 1 : 0)

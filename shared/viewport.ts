@@ -32,11 +32,15 @@ export const sizeName = (p: SizePreset) => (p.w ? `${p.label} ${p.w}` : p.label)
 /** Tooltip of a segment: "Mobile 390 × 844 · Ctrl+4". */
 export const sizeTitle = (p: SizePreset) => `${p.w ? `${p.label} ${p.w} × ${p.h}` : `${p.label} (fills the window)`} · Ctrl+${p.digit}`
 
-/** The chip on a thread: "Mobile 390 · v4". Null for comments written before sizes were stored. */
+/** The chip on a thread: "Laptop · v4". Null for comments written before sizes were stored. */
 export function contextChip(size: unknown, version: number | null | undefined): string | null {
   if (!isSizeKey(size)) return null
-  return version ? `${sizeName(presetOf(size))} · v${version}` : sizeName(presetOf(size))
+  const label = presetOf(size).label
+  return version ? `${label} · v${version}` : label
 }
+
+/** The viewport menu and its button: "Laptop · 1440 × 900", or "Desktop · fills". */
+export const menuLabel = (p: SizePreset) => (p.w && p.h ? `${p.label} · ${p.w} × ${p.h}` : `${p.label} · fills`)
 
 export interface Frame { w: number, h: number }
 
@@ -59,6 +63,22 @@ export function fitScale(frame: Frame, area: Frame, margin = 24): number {
 
 /** "390 × 844 · 70 %" */
 export const frameLabel = (frame: Frame, k: number) => `${Math.round(frame.w)} × ${Math.round(frame.h)} · ${Math.round(k * 100)} %`
+
+/** The label over a frame: "Laptop · 1440 × 900 · 70 %". */
+export const frameCaption = (preset: SizePreset, frame: Frame, k: number) => `${preset.label} · ${frameLabel(frame, k)}`
+
+/** "70 %" */
+export const zoomLabel = (k: number) => `${Math.round(k * 100)} %`
+
+/**
+ * Why a preset is shown smaller than it is: the window cannot hold it. Empty when it is shown at full size, or when the
+ * preset has no fixed size. Width wins when both are short.
+ */
+export function fitNote(preset: SizePreset, area: Frame, k: number, margin = 24): string {
+  if (!preset.w || !preset.h || k >= 1) return ''
+  const pct = Math.round(k * 100)
+  return area.w - margin * 2 < preset.w ? `Window is smaller than ${preset.w} px · showing ${pct} %` : `Window is shorter than ${preset.h} px · showing ${pct} %`
+}
 
 /** "Board is 360 px wide": shown when a board is narrower than the chosen preset. */
 export const narrowNote = (boardWidth: number) => `Board is ${Math.round(boardWidth)} px wide`
