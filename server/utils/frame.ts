@@ -22,6 +22,7 @@ import {
  *                  hub:pick {req, x, y}         which element is at this point of the frame (for the host's own right-click menu)
  *   frame -> host  hub:ready | hub:layout | hub:target {anchor} | hub:located {items:[{id, rect|null}]} | hub:navigate {href, transition?} | hub:back | hub:tweaks-ready {defs, values}
  *                  hub:context-menu {x, y, anchor, text} (right-click: the host shows the menu) | hub:picked {req, anchor}
+ *                  hub:size-key {digit} (Ctrl+1..4 pressed inside the page: the host picks a screen size)
  * Unlike Open Design's own bridge (which only targets elements the agent tagged with data-od-id),
  * this one anchors to any element via a stable CSS path plus a text fingerprint.
  */
@@ -114,6 +115,12 @@ const BRIDGE = String.raw`<script data-hub-bridge>(function(){
       post({ type: 'hub:located', items: out });
     }
   });
+  // Ctrl+1..4 pick a screen size in the viewer; pressed with the focus inside the page they would otherwise be lost.
+  document.addEventListener('keydown', function(ev){
+    if (!ev.ctrlKey || ev.metaKey || ev.altKey || ev.shiftKey || !/^[1-4]$/.test(ev.key)) return;
+    var t = ev.target; if (t && (t.isContentEditable || /^(INPUT|TEXTAREA|SELECT)$/.test(t.tagName))) return;
+    ev.preventDefault(); post({ type: 'hub:size-key', digit: ev.key });
+  }, true);
   // In focus/present mode the viewer owns the arrow keys; forward them from inside the page (not while typing).
   document.addEventListener('keydown', function(ev){
     if (enabled && ev.key === 'Escape') { post({ type: 'hub:escape' }); return; }

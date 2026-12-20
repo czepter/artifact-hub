@@ -5,6 +5,7 @@ import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
 import { Textarea } from '@/components/ui/textarea'
 import { Badge } from '@/components/ui/badge'
+import { contextChip } from '#shared/viewport'
 
 const props = defineProps<{
   refId: string
@@ -16,6 +17,8 @@ const props = defineProps<{
   number?: number
   versionNote?: string
   detached?: boolean
+  /** draft: the size and version the comment will be saved with, e.g. "Laptop 1440 · v4" */
+  context?: string
   /** The board this is on, named in the composer (empty for a single page). */
   boardName?: string
   canComment: boolean
@@ -29,6 +32,7 @@ const emit = defineEmits<{
   resolve: []
   close: []
   saveEmail: [email: string]
+  context: [comment: Comment]
 }>()
 
 const body = ref('')
@@ -47,6 +51,7 @@ function ago(iso: string) {
   return new Date(iso).toLocaleDateString()
 }
 const who = (c: Comment) => (c.author_kind === 'model' ? 'Claude' : c.author_email)
+const threadChip = computed(() => (props.thread ? contextChip(props.thread.size, props.thread.version) : null))
 
 // Files pasted with Ctrl+V are uploaded right away and posted together with the comment.
 const MAX = { bytes: 10 * 1024 * 1024, count: 6 }
@@ -95,10 +100,11 @@ function send() {
         <span class="num">{{ number }}</span>
         <strong class="who">{{ who(thread) }}</strong>
         <span class="muted">{{ ago(thread.created_at) }}</span>
-        <Badge v-if="versionNote" variant="outline">{{ versionNote }}</Badge>
+        <Button v-if="threadChip" variant="outline" size="xs" class="rounded-full" title="Show the page as it was when this was written" @click="emit('context', thread!)">{{ threadChip }}</Button>
+        <Badge v-else-if="versionNote" variant="outline">{{ versionNote }}</Badge>
         <Badge v-if="detached" variant="destructive" title="The element this comment points to was not found in this version">detached</Badge>
       </template>
-      <span v-else class="muted ctx">New comment on <strong>{{ target?.tag }}</strong><template v-if="target?.text"> “{{ target.text.slice(0, 48) }}”</template></span>
+      <span v-else class="muted ctx">New comment on <strong>{{ target?.tag }}</strong><template v-if="target?.text"> “{{ target.text.slice(0, 48) }}”</template><Badge v-if="context" variant="outline" class="ml-1.5 align-middle" data-context>{{ context }}</Badge></span>
       <Button class="ml-auto" variant="ghost" size="icon-xs" aria-label="Close" @click="emit('close')"><X /></Button>
     </header>
 

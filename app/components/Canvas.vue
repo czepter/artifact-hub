@@ -14,6 +14,7 @@ import { boardKey, noteKey, refOfKey, useCanvasSelection } from '~/composables/u
 import { ButtonGroup } from '@/components/ui/button-group'
 
 import { TOOL_KEYS, TOOL_ORDER, type Tool } from '~/utils/canvasTools'
+import { fitScale, frameFor, presetOf, type SizeKey } from '#shared/viewport'
 
 const props = defineProps<{
   data: ViewData
@@ -29,6 +30,8 @@ const props = defineProps<{
   /** Slideshow mode: the laser pointer is offered. */
   presenting?: boolean
   dragMode?: 'free' | 'flow'
+  /** Screen-size preset per board path; a board without an entry is shown at Desktop. */
+  sizes?: Record<string, SizeKey>
   selectedId: string | null
   draft: { board: string, anchor: Anchor } | null
   /** Performs window.artifact storage calls on behalf of a frame (runs with the viewer's session). */
@@ -65,6 +68,8 @@ const emit = defineEmits<{
   pageMenu: [menu: PageMenu]
   /** "Comment" picked in the canvas menu. `anchor` is null when the board's page is not loaded. */
   commentAt: [board: string, anchor: Anchor | null]
+  /** Ctrl+1..4 pressed inside a page. */
+  sizeKey: [digit: string]
 }>()
 
 interface BoardView { group?: string, path: string, x: number, y: number, w: number, h: number, title: string, interactive: boolean, expand: string, src: string, locked: boolean, autosize?: boolean }
@@ -124,7 +129,16 @@ const boards = computed<BoardView[]>(() => boardBase.value.map((b) => {
 }))
 
 /** A page-type board (expand: fill) takes the whole window when focused, so its layout reflows like a real page. */
+/** The screen-size frame a board is laid out in right now (a focused board, or the page of a plain artifact), or null at Desktop. */
+function frameOf(b: BoardView) {
+  if (isCanvas.value && focusBoard.value !== b.path) return null
+  const p = presetOf(props.sizes?.[b.path])
+  if (!p.w) return null
+  return frameFor(p, { w: b.w, h: b.h, fill: !isCanvas.value || b.expand === 'fill' }, { w: size.w, h: size.h })
+}
 function dims(b: BoardView) {
+  const f = frameOf(b)
+  if (f) return { w: f.w, h: f.h }
   if (focusBoard.value !== b.path) return { w: b.w, h: b.h }
   if (b.expand === 'fill') return { w: size.w, h: size.h }
   if (focusMode.value === 'play') return { w: b.w, h: Math.min(b.h, size.h / (size.w / b.w)) } // taller than the window: the page scrolls inside
@@ -183,8 +197,19 @@ const gestures = useCanvasGestures(selection, boardOv, noteOv, k, () => allItems
 const selectedBoard = computed(() => selection.refs.value.find(r => r.type === 'board')?.id ?? null)
 
 // ---- view transform --------------------------------------------------------------------------
+/** A plain page at a screen-size preset sits centered in the window; at Desktop it fills it. */
+function layoutPage() {
+  const b = boards.value[0]
+  const f = b && size.w ? frameOf(b) : null
+  if (!f) { view_.reset(); return }
+  const nk = fitScale(f, size)
+  k.value = nk
+  tx.value = (size.w - f.w * nk) / 2
+  ty.value = (size.h - f.h * nk) / 2
+}
 function fit(animated = false) {
-  if (!isCanvas.value || !size.w) { view_.reset(); return }
+  if (!isCanvas.value) { layoutPage(); return }
+  if (!size.w) { view_.reset(); return }
   const nb = notes.value.map(noteBox)
   view_.fitTo([...boards.value.map(b => ({ x: b.x, y: b.y - 28, w: b.w, h: b.h + 28 })), ...nb], animated)
 }
@@ -194,8 +219,9 @@ function layoutFocus() {
   const b = boards.value.find(b => b.path === focusBoard.value)
   if (!b) return
   const d = dims(b)
-  // Fills the canvas area edge to edge (letterboxed only when the board's aspect ratio differs).
-  const nk = b.expand === 'fill' ? 1 : focusMode.value === 'play' ? size.w / d.w : Math.min(size.w / d.w, size.h / d.h, 3)
+  // Fills the canvas area edge to edge (letterboxed only when the board's aspect ratio differs). A screen-size preset
+  // is laid out in full and scaled to fit, with a margin, never enlarged.
+  const nk = frameOf(b) ? fitScale(d, size) : b.expand === 'fill' ? 1 : focusMode.value === 'play' ? size.w / d.w : Math.min(size.w / d.w, size.h / d.h, 3)
   k.value = nk
   tx.value = (size.w - d.w * nk) / 2 - b.x * nk
   ty.value = (size.h - d.h * nk) / 2 - b.y * nk
@@ -291,7 +317,28 @@ const drawnKey = computed(() => {
 const drawnSet = computed(() => new Set(drawnKey.value.split('\n')))
 const drawnBoards = computed(() => boards.value.filter(b => drawnSet.value.has(boardKey(b.path))))
 const drawnNotes = computed(() => notes.value.filter(n => drawnSet.value.has(noteKey(n.id))))
-watch(live, (s) => { for (const p of Object.keys(frameLoaded)) if (!s.has(p)) delete frameLoaded[p] })
+watch(live, (s) => { for (const p of Object.keys(frameLoaded)) if (!s.has(p)) delete frameLoaded[p]; for (const p of Object.keys(frameReady)) if (!s.has(p)) { delete frameReady[p]; delete frameFailed[p] } })
+/** Every page we serve announces itself (hub:ready) once loaded. A frame that finished loading without it is an error response, not a page. */
+const frameReady = reactive<Record<string, true>>({})
+const frameFailed = reactive<Record<string, true>>({})
+const retries = reactive<Record<string, number>>({})
+const failTimers = new Map<string, ReturnType<typeof setTimeout>>()
+function onFrameLoad(path: string) {
+  frameLoaded[path] = true
+  clearTimeout(failTimers.get(path))
+  failTimers.set(path, setTimeout(() => { if (!frameReady[path]) frameFailed[path] = true }, 2500))
+}
+function retryBoard(path: string) {
+  delete frameFailed[path]; delete frameReady[path]; delete frameLoaded[path]
+  retries[path] = (retries[path] ?? 0) + 1
+}
+/** The shown board's page is on its way (skeleton) or could not be loaded (message). Walls of boards show pictures instead. */
+const frameStatus = (path: string): 'loading' | 'error' | null => {
+  if (isCanvas.value && focusBoard.value !== path) return null
+  if (frameFailed[path]) return 'error'
+  return live.value.has(path) && !frameReady[path] ? 'loading' : null
+}
+const frameSrc = (b: BoardView) => (retries[b.path] ? `${b.src}${b.src.includes('?') ? '&' : '?'}retry=${retries[b.path]}` : b.src)
 // A board that is not loaded cannot report where its comments sit: until it can, they sit where they were placed.
 watchEffect(() => {
   for (const c of props.data.comments) {
@@ -893,7 +940,10 @@ function onMessage(e: MessageEvent) {
     emit('editExport', d.html)
   } else if (d.type === 'hub:edit-reload') {
     emit('editReload', board.path)
+  } else if (d.type === 'hub:size-key' && typeof d.digit === 'string') {
+    emit('sizeKey', d.digit)
   } else if (d.type === 'hub:ready') {
+    frameReady[board.path] = true; delete frameFailed[board.path]
     postTo(board.path, { type: 'hub:comment-mode', enabled: props.commentMode })
     postTo(board.path, { type: 'hub:nav-keys', enabled: !!focusBoard.value })
     postTo(board.path, { type: 'hub:proto-play', enabled: playsBoard(board.path) })
@@ -971,7 +1021,9 @@ watch(() => props.commentMode, (enabled) => {
   if (enabled) interacting.value = null
 })
 watch(() => props.data.comments, () => { for (const b of boards.value) locate(b.path) })
-watch(() => [size.w, size.h], () => { if (focusBoard.value) layoutFocus() })
+watch(() => [size.w, size.h], () => { if (focusBoard.value) layoutFocus(); else if (!isCanvas.value) layoutPage() })
+// Picking another screen size re-lays out the page that is shown in full.
+watch(() => JSON.stringify(props.sizes ?? {}), () => { if (focusBoard.value) layoutFocus(); else if (!isCanvas.value) layoutPage() })
 // A board that disappeared (new version) must not leave us stuck in focus mode.
 watch(boards, (list) => { if (focusBoard.value && !list.some(b => b.path === focusBoard.value)) exitFocus() })
 
@@ -1022,6 +1074,12 @@ watch([tx, ty, k, worldEl, pctEl], () => {
   if (pctEl.value && pctEl.value.textContent !== pct) pctEl.value.textContent = pct
 }, { flush: 'sync' })
 
+/** The frame of the board shown in full (focused board or page): its laid-out size, scale and whether the board is narrower than the preset. */
+const frameInfo = computed(() => {
+  const b = isCanvas.value ? boards.value.find(x => x.path === focusBoard.value) : boards.value[0]
+  const f = b ? frameOf(b) : null
+  return b && f ? { path: b.path, w: f.w, h: f.h, k: k.value, narrow: f.narrow } : null
+})
 const firstBoard = computed(() => boards.value[0]?.path ?? null)
 const selectedBoardPath = computed(() => selectedBoard.value)
 
@@ -1044,7 +1102,7 @@ function endpoint(n: NoteView, which: 'start' | 'end') {
 const creatingPen = computed(() => { const p = creating.value?.pts; if (!p) return ''; const st = Math.ceil(p.length / 250); return smoothPath(st > 1 ? p.filter((_, i) => i % st === 0 || i === p.length - 1) : p) })
 const inCanvasPage = computed(() => isCanvas.value && !focusBoard.value)
 
-defineExpose({ tweaksUpdate, zoomToSelection, align, distribute, boardAtPoint, editCmd, reloadBoard, firstBoard, selectedBoardPath, navKeys, fit, centerOn, pins, broadcast, view, draftPos, enterFocus, exitFocus, step, startPresent, focusBoard, focusIndex, boardCount: computed(() => boards.value.length), selectBoard, selectNote, zoomAt })
+defineExpose({ frameInfo, retryBoard, tweaksUpdate, zoomToSelection, align, distribute, boardAtPoint, editCmd, reloadBoard, firstBoard, selectedBoardPath, navKeys, fit, centerOn, pins, broadcast, view, draftPos, enterFocus, exitFocus, step, startPresent, focusBoard, focusIndex, boardCount: computed(() => boards.value.length), selectBoard, selectNote, zoomAt })
 
 let ro: ResizeObserver | undefined
 onMounted(() => {
@@ -1082,7 +1140,7 @@ watch(isCanvas, () => nextTick(() => fit()))
   <div
     ref="viewport"
     class="canvas"
-    :class="{ panning, page: !isCanvas, focus: !!focusBoard, tool: canvasLevel && tool !== 'select' && tool !== 'hand' && tool !== 'eraser', hand: (tool === 'hand' || spaceHeld) && canvasLevel, eraser: tool === 'eraser' && canvasLevel }"
+    :class="{ panning, page: !isCanvas, focus: !!focusBoard, framed: !!frameInfo, tool: canvasLevel && tool !== 'select' && tool !== 'hand' && tool !== 'eraser', hand: (tool === 'hand' || spaceHeld) && canvasLevel, eraser: tool === 'eraser' && canvasLevel }"
     @pointerdown.capture="onFingerDown"
     @pointerdown="onPointerDown"
     @pointermove="onPointerMove"
@@ -1101,7 +1159,7 @@ watch(isCanvas, () => nextTick(() => fit()))
         data-board
         :data-path="b.path"
         class="board"
-        :class="{ interacting: interacting === b.path, selected: selection.has(boardKey(b.path)) && !focusBoard && isCanvas, full: focusBoard === b.path }"
+        :class="{ interacting: interacting === b.path, selected: selection.has(boardKey(b.path)) && !focusBoard && isCanvas, full: focusBoard === b.path, framed: !!frameOf(b) }"
         :style="{ left: b.x + 'px', top: b.y + 'px', width: dims(b).w + 'px', height: dims(b).h + 'px', visibility: focusBoard && focusBoard !== b.path ? 'hidden' : 'visible' }"
       >
         <CanvasBoardTitle
@@ -1112,13 +1170,14 @@ watch(isCanvas, () => nextTick(() => fit()))
         <iframe
           v-if="live.has(b.path)"
           :ref="(el) => { if (el) frames.set(b.path, el as HTMLIFrameElement); else frames.delete(b.path) }"
-          :src="b.src"
+          :src="frameSrc(b)"
           :title="b.title || 'Artifact'"
           sandbox="allow-scripts allow-popups allow-forms allow-downloads allow-modals"
           referrerpolicy="no-referrer"
           :style="{ visibility: isCanvas && !frameLoaded[b.path] && !noThumb[b.path] ? 'hidden' : 'inherit', pointerEvents: !panning && (!isCanvas || commentMode || elementLevel(b.path) || interacting === b.path || focusBoard === b.path) ? 'auto' : 'none' }"
-          @load="frameLoaded[b.path] = true"
+          @load="onFrameLoad(b.path)"
         />
+        <FrameStatus v-if="frameStatus(b.path)" :kind="frameStatus(b.path)!" message="This board could not be loaded." @retry="retryBoard(b.path)" />
         <div
           v-if="isCanvas && !commentMode && interacting !== b.path && focusBoard !== b.path"
           class="board-shield"
@@ -1221,6 +1280,8 @@ watch(isCanvas, () => nextTick(() => fit()))
 .canvas.page, .canvas.focus { cursor: auto; }
 .canvas.tool { cursor: crosshair; }
 .canvas.page { background: var(--bg); background-image: none; }
+.canvas.page.framed { background: var(--canvas-bg); background-image: radial-gradient(var(--canvas-dot) 1px, transparent 1px); }
+.canvas .board.framed { box-shadow: 0 0 0 1px var(--line), 0 8px 28px rgb(0 0 0 / .14); border-radius: 2px; }
 .canvas.focus { background: #0e0d0c; background-image: none; }
 .world { position: absolute; left: 0; top: 0; transform-origin: 0 0; }
 .world.anim { transition: transform .28s cubic-bezier(.2, .7, .2, 1); }

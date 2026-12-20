@@ -18,6 +18,7 @@ import { TOOL_KEYS, TOOL_LABELS, TOOL_ORDER, type Tool } from '~/utils/canvasToo
 import type { PaletteCommand } from '~/components/CanvasCommandPalette.vue'
 import type { ViewerMode } from '~/components/ReviewModeSwitch.vue'
 import type { PageAction } from '~/components/PageContextMenu.vue'
+import { DEFAULT_SIZE, contextChip, frameLabel, isSizeKey, narrowNote, presetForDigit, type SizeKey } from '#shared/viewport'
 
 const props = defineProps<{ refId: string }>()
 
@@ -33,6 +34,8 @@ interface CanvasApi {
   editCmd: (board: string, msg: Record<string, unknown>) => void
   reloadBoard: (path: string) => void
   firstBoard: string | null
+  frameInfo: { path: string, w: number, h: number, k: number, narrow: boolean } | null
+  retryBoard: (path: string) => void
   selectedBoardPath: string | null
   focusBoard: string | null
   enterFocus: (path: string, mode?: 'fit' | 'play') => void
@@ -547,6 +550,38 @@ const reviewBoard = computed(() => {
   const p = c?.focusBoard ?? draft.value?.board ?? lastBoard.value
   return p && p in boardTitles.value ? p : c?.firstBoard ?? null
 })
+// ---- screen size: per board, kept while switching between boards ----------------------------------
+const sizeByBoard = reactive<Record<string, SizeKey>>({})
+const sizeBoard = computed(() => reviewBoard.value ?? 'index.html')
+const currentSize = computed<SizeKey>(() => sizeByBoard[sizeBoard.value] ?? DEFAULT_SIZE)
+/** The size switch works on a board shown in View or Review; not while editing or presenting. */
+const sizeEnabled = computed(() => !editMode.value && !presenting.value)
+const sizeStorageKey = computed(() => (data.value ? `hub_sizes_${data.value.artifact.id}` : ''))
+watch(sizeStorageKey, (key) => {
+  if (!key) return
+  try {
+    const saved = JSON.parse(localStorage.getItem(key) ?? '{}') as Record<string, unknown>
+    for (const [p, v] of Object.entries(saved)) if (isSizeKey(v) && !(p in sizeByBoard)) sizeByBoard[p] = v
+  } catch {}
+}, { immediate: true })
+watch(sizeByBoard, () => { if (sizeStorageKey.value) try { localStorage.setItem(sizeStorageKey.value, JSON.stringify(sizeByBoard)) } catch {} }, { deep: true })
+function setSize(key: SizeKey) {
+  if (!sizeEnabled.value) return
+  // On a wall of boards a size has nothing to apply to until a board is open: open the one in use.
+  if (key !== DEFAULT_SIZE && hasBoards.value && !canvasRef.value?.focusBoard) canvasRef.value?.enterFocus(sizeBoard.value)
+  sizeByBoard[sizeBoard.value] = key
+}
+/** "390 × 844 · 70 %" and, for a board narrower than the preset, the note saying so. */
+const sizeLabel = computed(() => {
+  const f = canvasRef.value?.frameInfo
+  return f ? frameLabel(f, f.k) : ''
+})
+const sizeNote = computed(() => {
+  const f = canvasRef.value?.frameInfo
+  return f?.narrow ? narrowNote(f.w) : ''
+})
+const sizeHint = computed(() => (hasBoards.value && !canvasRef.value?.focusBoard && currentSize.value !== DEFAULT_SIZE ? 'Open the board to see it at this size' : ''))
+
 /** Open threads per board, for the count next to each board title on the canvas. */
 const openByBoard = computed(() => {
   const m: Record<string, number> = {}
@@ -561,7 +596,7 @@ async function commentOnBoard(body: string) {
   formError.value = ''
   try {
     const board = reviewBoard.value
-    await post('comments', { body, ...(board ? { board } : {}), version: data.value!.artifact.version })
+    await post('comments', { body, ...(board ? { board } : {}), version: data.value!.artifact.version, size: sizeByBoard[board ?? 'index.html'] ?? DEFAULT_SIZE })
     await load()
   } catch (e: any) { formError.value = e?.statusMessage ?? 'Could not post' } finally { busy.value = false }
 }
@@ -585,7 +620,7 @@ async function submitDraft(body: string, attachmentIds: string[] = []) {
   busy.value = true
   formError.value = ''
   try {
-    await post('comments', { body, attachmentIds, board: draft.value.board, anchor: draft.value.anchor, version: data.value!.artifact.version })
+    await post('comments', { body, attachmentIds, board: draft.value.board, anchor: draft.value.anchor, version: data.value!.artifact.version, size: sizeByBoard[draft.value.board] ?? DEFAULT_SIZE })
     draft.value = null
     await load()
   } catch (e: any) { formError.value = e?.statusMessage ?? 'Could not post' } finally { busy.value = false }
@@ -732,6 +767,7 @@ function onEscape() {
 }
 function onDocKey(e: KeyboardEvent) {
   if ((e.target as HTMLElement)?.closest?.('[role="menu"]')) return // an open menu owns the keyboard
+  if (e.ctrlKey && !e.metaKey && !e.altKey && !e.shiftKey && onSizeKey(e.key) && !(e.target as HTMLElement)?.closest('input, textarea, select, [contenteditable]')) e.preventDefault()
   if (e.key === 'Escape' && commentMode.value && !(e.target as HTMLElement)?.closest('input, textarea, select, [contenteditable]')) onEscape()
   if (e.key === 'Escape') { closeMenu(); if (renaming.value) renaming.value = false; endPresent() }
   if (editMode.value && (e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'z' && !(e.target as HTMLElement)?.closest('input, textarea, select, [contenteditable]')) { e.preventDefault(); void undo() }
@@ -745,6 +781,23 @@ function onDocKey(e: KeyboardEvent) {
     }
   }
   if (editMode.value && sel.value && (e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'd' && !(e.target as HTMLElement)?.closest('input, textarea, select, [contenteditable]')) { e.preventDefault(); panelCmd({ cmd: 'duplicate' }) }
+}
+
+/** Ctrl+1..4 picks a screen size. True when the key was one of them and the switch is in use. */
+function onSizeKey(digit: string) {
+  const p = presetForDigit(digit)
+  if (!p || !sizeEnabled.value || !data.value) return false
+  setSize(p.key)
+  return true
+}
+
+/** A thread's chip ("Mobile 390 · v4"): put the viewer back the way the comment was written. */
+function applyContext(c: Comment) {
+  if (c.board) lastBoard.value = c.board
+  if (c.size) sizeByBoard[c.board ?? 'index.html'] = c.size
+  if (c.size && c.size !== DEFAULT_SIZE && c.board && hasBoards.value) canvasRef.value?.enterFocus(c.board)
+  if (c.version === data.value?.artifact.live) pinnedVersion.value = null
+  else if (data.value?.versions.some(v => v.version === c.version)) pinnedVersion.value = c.version
 }
 
 function startRename() {
@@ -937,6 +990,12 @@ useHead(() => ({ title: data.value ? `${data.value.artifact.title} · Artifact H
         <span v-if="!isLive" class="hide-sm text-xs text-muted-foreground">Viewing an older version</span>
       </div>
       <div class="pill">
+        <template v-if="sizeEnabled">
+          <SizeSwitch :model-value="currentSize" @update:model-value="setSize" />
+          <span v-if="sizeLabel" class="hide-sm whitespace-nowrap px-2 tabular-nums text-xs text-muted-foreground" data-size-label>{{ sizeLabel }}</span>
+          <span v-if="sizeNote" class="hide-sm whitespace-nowrap pr-2 text-xs text-muted-foreground" role="status" data-size-note>{{ sizeNote }}</span>
+          <span v-else-if="sizeHint" class="hide-sm whitespace-nowrap px-2 text-xs text-muted-foreground" role="status">{{ sizeHint }}</span>
+        </template>
         <ReviewModeSwitch
           :mode="mode" :can-edit="isOwner" :edit-disabled="editBlocked" :can-review="canReview"
           :edit-title="isLive ? 'Edit this board visually' : 'Switch to the live version to edit'" @update:mode="setMode"
@@ -986,6 +1045,7 @@ useHead(() => ({ title: data.value ? `${data.value.artifact.title} · Artifact H
         :tool-lock="toolLock"
         :presenting="presenting"
         :drag-mode="dragMode"
+        :sizes="sizeByBoard"
         :selected-id="selectedId"
         :draft="draft"
         :rpc="rpc"
@@ -1015,6 +1075,7 @@ useHead(() => ({ title: data.value ? `${data.value.artifact.title} · Artifact H
         @transfer-board="openTransfer"
         @page-menu="onPageMenu"
         @comment-at="commentAt"
+        @size-key="onSizeKey"
         @pins-changed="(s) => Object.assign(located, s)"
       />
       <CanvasToolbar v-if="editMode && hasBoards && !canvasRef?.focusBoard && !presenting" v-model:tool="tool" :tool-lock="toolLock" @tool-lock="(l) => (toolLock = l)" />
@@ -1035,6 +1096,7 @@ useHead(() => ({ title: data.value ? `${data.value.artifact.title} · Artifact H
         :number="selected ? roots.indexOf(selected) + 1 : undefined"
         :version-note="selected && selected.version !== data.artifact.version ? `v${selected.version}` : ''"
         :detached="!!selected?.anchor && located[selected.id] === false"
+        :context="draft ? contextChip(sizeByBoard[draft.board] ?? DEFAULT_SIZE, data.artifact.version) ?? '' : ''"
         :can-comment="canComment"
         :needs-email="needsEmail"
         :busy="busy"
@@ -1043,6 +1105,7 @@ useHead(() => ({ title: data.value ? `${data.value.artifact.title} · Artifact H
         @reply="reply"
         @resolve="toggleResolve"
         @save-email="saveEmail"
+        @context="applyContext"
         @close="closePopover"
       />
     </main>
@@ -1117,6 +1180,7 @@ useHead(() => ({ title: data.value ? `${data.value.artifact.title} · Artifact H
         @reply="reply"
         @resolve="toggleResolve"
         @save-email="saveEmail"
+        @context="applyContext"
       />
     </aside>
   </div>

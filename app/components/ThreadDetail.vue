@@ -4,9 +4,10 @@ import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
 import { Textarea } from '@/components/ui/textarea'
 import type { Anchor, Attachment } from '~/types'
+import { contextChip } from '#shared/viewport'
 
 interface Message { id: string, author_email: string, author_kind: 'person' | 'model', body: string, created_at: string, attachments: Attachment[] }
-interface ThreadFull { id: string, artifact: { id: string, title: string }, board: string | null, anchor: Anchor | null, version: number, resolved: number, messages: Message[] }
+interface ThreadFull { id: string, artifact: { id: string, title: string }, board: string | null, anchor: Anchor | null, version: number, size?: string | null, resolved: number, messages: Message[] }
 type Kind = 'reply' | 'resolve' | 'reopen' | 'reply-resolve'
 
 const props = defineProps<{ threadId: string }>()
@@ -85,7 +86,7 @@ defineExpose({
         <div class="mt-1.5 flex flex-wrap gap-1.5">
           <Badge v-if="boardName" variant="outline">{{ boardName }}</Badge>
           <Badge v-if="anchorLabel" variant="outline" class="max-w-full"><span class="truncate">{{ anchorLabel }}</span></Badge>
-          <Badge variant="secondary">v{{ current.version }}</Badge>
+          <Badge variant="secondary" data-context>{{ contextChip(current.size, current.version) ?? `v${current.version}` }}</Badge>
           <Badge v-if="isResolved" variant="secondary" class="gap-1"><Check class="size-3" />Resolved</Badge>
         </div>
       </div>

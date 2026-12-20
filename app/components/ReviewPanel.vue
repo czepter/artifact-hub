@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { PanelRightClose } from '@lucide/vue'
 import type { Comment } from '~/types'
+import { contextChip } from '#shared/viewport'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
 import { Checkbox } from '@/components/ui/checkbox'
@@ -31,7 +32,7 @@ const props = defineProps<{
 }>()
 const showResolved = defineModel<boolean>('showResolved', { required: true })
 const scope = defineModel<'all' | 'board'>('scope', { required: true })
-const emit = defineEmits<{ select: [id: string], hide: [], comment: [body: string], reply: [body: string], resolve: [], saveEmail: [email: string] }>()
+const emit = defineEmits<{ select: [id: string], hide: [], comment: [body: string], reply: [body: string], resolve: [], saveEmail: [email: string], context: [comment: Comment] }>()
 
 const nameOf = (path: string | null | undefined) => (path ? props.boardTitles[path] ?? '' : '')
 const activeName = computed(() => nameOf(props.activeBoard))
@@ -41,6 +42,8 @@ const list = computed(() => (props.scoped && scope.value === 'board' ? onBoard.v
 const openCount = computed(() => props.roots.filter(r => !r.resolved).length)
 const numberOf = (c: Comment) => props.roots.indexOf(c) + 1
 const who = (c: Comment) => (c.author_kind === 'model' ? 'Claude' : c.author_email)
+/** "Mobile 390 · v4": the size and version the comment was written at. Older comments have none. */
+const chipOf = (c: Comment) => contextChip(c.size, c.version)
 
 const selected = computed(() => props.roots.find(c => c.id === props.selectedId) ?? null)
 /** The composer replies to the selected thread, else starts a thread on the active board. */
@@ -88,28 +91,30 @@ const emptyText = computed(() => {
 
     <label class="flex items-center gap-2 px-1 pb-1 text-sm text-muted-foreground"><Checkbox v-model="showResolved" /> Show resolved</label>
     <p v-if="!list.length" class="muted empty">{{ emptyText }}</p>
-    <Button
-      v-for="c in list"
-      :key="c.id"
-      variant="ghost"
-      class="item h-auto whitespace-normal"
-      :class="{ selected: selectedId === c.id, resolved: c.resolved, detached: !!c.anchor && located[c.id] === false }"
-      :aria-pressed="selectedId === c.id"
-      @click="emit('select', c.id)"
-    >
-      <span class="num">{{ numberOf(c) }}</span>
-      <span class="txt">
-        <span class="line1"><strong>{{ who(c) }}</strong> <span class="muted">{{ ago(c.created_at) }}</span></span>
-        <span v-if="nameOf(c.board)" class="ctx">{{ nameOf(c.board) }}</span>
-        <span class="snip">{{ c.body || (c.attachments?.length ? '📎 ' + c.attachments.map(a => a.name).join(', ') : '') }}</span>
-        <span v-if="repliesOf(c.id).length || c.resolved || (c.anchor && located[c.id] === false) || c.version !== version" class="flex flex-wrap items-center gap-1.5 text-xs text-muted-foreground">
-          <span v-if="repliesOf(c.id).length">{{ repliesOf(c.id).length }} {{ repliesOf(c.id).length === 1 ? 'reply' : 'replies' }}</span>
-          <Badge v-if="c.resolved" variant="secondary">resolved</Badge>
-          <Badge v-if="c.anchor && located[c.id] === false" variant="destructive">detached</Badge>
-          <Badge v-if="c.version !== version" variant="outline">v{{ c.version }}</Badge>
+    <div v-for="c in list" :key="c.id" class="row" :data-thread="c.id">
+      <Button
+        variant="ghost"
+        class="item h-auto whitespace-normal"
+        :class="{ selected: selectedId === c.id, resolved: c.resolved, detached: !!c.anchor && located[c.id] === false }"
+        :aria-pressed="selectedId === c.id"
+        @click="emit('select', c.id)"
+      >
+        <span class="num">{{ numberOf(c) }}</span>
+        <span class="txt">
+          <span class="line1"><strong>{{ who(c) }}</strong> <span class="muted">{{ ago(c.created_at) }}</span></span>
+          <span v-if="nameOf(c.board)" class="ctx">{{ nameOf(c.board) }}</span>
+          <span class="snip">{{ c.body || (c.attachments?.length ? '📎 ' + c.attachments.map(a => a.name).join(', ') : '') }}</span>
+          <span v-if="repliesOf(c.id).length || c.resolved || (c.anchor && located[c.id] === false) || (c.version !== version && !chipOf(c))" class="flex flex-wrap items-center gap-1.5 text-xs text-muted-foreground">
+            <span v-if="repliesOf(c.id).length">{{ repliesOf(c.id).length }} {{ repliesOf(c.id).length === 1 ? 'reply' : 'replies' }}</span>
+            <Badge v-if="c.resolved" variant="secondary">resolved</Badge>
+            <Badge v-if="c.anchor && located[c.id] === false" variant="destructive">detached</Badge>
+            <Badge v-if="c.version !== version && !chipOf(c)" variant="outline">v{{ c.version }}</Badge>
+          </span>
         </span>
-      </span>
-    </Button>
+      </Button>
+      <!-- A sibling of the thread button (a button cannot sit inside one): puts the view back at the size and version of the comment. -->
+      <Button v-if="chipOf(c)" variant="outline" size="xs" class="chip" :title="`Show the page as it was when this was written`" @click="emit('context', c)">{{ chipOf(c) }}</Button>
+    </div>
 
     <div v-if="composer" class="composer">
       <form v-if="needsEmail" class="grid gap-2" @submit.prevent="emit('saveEmail', email)">
@@ -137,6 +142,8 @@ const emptyText = computed(() => {
 .panel { flex: 1 0 auto; display: flex; flex-direction: column; gap: 6px; }
 .head { display: flex; align-items: center; gap: 8px; padding: 0 2px 4px; }
 .empty { margin: 8px 4px; }
+.row { display: grid; gap: 2px; }
+.chip { justify-self: start; margin: 0 0 4px 40px; border-radius: 999px; }
 .item { display: flex; justify-content: flex-start; gap: 10px; align-items: flex-start; text-align: left; border: 1px solid transparent; background: transparent; border-radius: 10px; padding: 8px; cursor: pointer; width: 100%; }
 .item:hover { background: var(--hover); }
 .item.selected { border-color: var(--brand); background: var(--bg); }
