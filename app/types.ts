@@ -23,6 +23,8 @@ export interface Comment {
   resolved: number
   attachments: Attachment[]
   created_at: string
+  /** Replies by Claude: the live version when it answered ("Changed in vN" card). */
+  at_version?: number | null
 }
 
 export interface ViewData {

@@ -1157,6 +1157,7 @@ useHead(() => ({ title: data.value ? `${data.value.artifact.title} · Artifact H
         :number="selected ? roots.indexOf(selected) + 1 : undefined"
         :version-note="selected && selected.version !== data.artifact.version ? `v${selected.version}` : ''"
         :detached="!!selected?.anchor && located[selected.id] === false"
+        :frame-base="data.frameBase"
         :context="draft ? contextChip(sizeByBoard[draft.board] ?? DEFAULT_SIZE, data.artifact.version) ?? '' : ''"
         :can-comment="canComment"
         :needs-email="needsEmail"
@@ -1167,6 +1168,7 @@ useHead(() => ({ title: data.value ? `${data.value.artifact.title} · Artifact H
         @resolve="toggleResolve"
         @save-email="saveEmail"
         @context="applyContext"
+        @compare="(from: number, to: number) => startCompare(to, from)"
         @close="closePopover"
       />
       </div>
