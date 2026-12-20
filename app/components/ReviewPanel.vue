@@ -63,7 +63,8 @@ function send() {
   const text = body.value.trim()
   if (!text || props.busy) return
   failed.value = false
-  emit(target.value.reply ? 'reply' : 'comment', text)
+  if (target.value.reply) emit('reply', text)
+  else emit('comment', text)
 }
 // The text stays in the field until the server has it; a failed send keeps it and offers a retry.
 watch(() => props.busy, (now, was) => {

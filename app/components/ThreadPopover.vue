@@ -92,7 +92,9 @@ function send() {
   const text = body.value.trim()
   if (!canSend.value) return
   failed.value = false
-  emit(props.mode === 'draft' ? 'submit' : 'reply', text, staged.value.map(a => a.id))
+  const ids = staged.value.map(a => a.id)
+  if (props.mode === 'draft') emit('submit', text, ids)
+  else emit('reply', text, ids)
 }
 // The text stays in the field until the server has it; a failed send keeps text and files and offers a retry.
 watch(() => props.busy, (now, was) => {
