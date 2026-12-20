@@ -20,6 +20,7 @@ import type { ViewerMode } from '~/components/ReviewModeSwitch.vue'
 import type { PageAction } from '~/components/PageContextMenu.vue'
 import { draftsKey, parseDrafts, sendAll, sendable, serializeDrafts, isSendable, sendLabel } from '#shared/drafts'
 import { DEFAULT_SIZE, contextChip, isSizeKey, narrowNote, presetForDigit, zoomLabel, type SizeKey } from '#shared/viewport'
+import { expiredNotice, threadCounts } from '#shared/approval'
 
 const props = defineProps<{ refId: string }>()
 
@@ -52,7 +53,7 @@ interface CanvasApi {
 }
 
 const data = ref<ViewData | null>(null)
-const error = ref<{ status: number, message: string } | null>(null)
+const error = ref<{ status: number, message: string, sharedBy?: string | null } | null>(null)
 const pinnedVersion = ref<number | null>(null)
 const COMPARE = '__compare'
 const versionKey = computed<string>({ get: () => (pinnedVersion.value ? String(pinnedVersion.value) : 'live'), set: (v) => { if (v === COMPARE) startCompare(); else pinnedVersion.value = v === 'live' ? null : Number(v) } })
@@ -454,7 +455,7 @@ async function load() {
     if (!data.value || JSON.stringify(next) !== JSON.stringify(data.value)) data.value = next
     error.value = null
   } catch (e: any) {
-    error.value = { status: e?.statusCode ?? e?.status ?? 0, message: e?.statusMessage ?? e?.message ?? 'Failed to load' }
+    error.value = { status: e?.statusCode ?? e?.status ?? 0, message: e?.statusMessage ?? e?.message ?? 'Failed to load', sharedBy: e?.data?.data?.sharedBy ?? null }
   }
 }
 
@@ -916,6 +917,19 @@ const renaming = ref(false)
 const renameValue = ref('')
 const renameInput = ref<{ $el: HTMLInputElement }>()
 const isOwner = computed(() => data.value?.role === 'owner')
+// Reviewing: counts for the bar, and answering. A share link is a guest (asks for a name); a signed-in member is named by the account.
+const isGuestLink = computed(() => !isOwner.value && props.refId.length < 30)
+const threadTotals = computed(() => threadCounts((data.value?.comments ?? []).map(c => ({ parent_id: c.parent_id ?? null, resolved: c.resolved }))))
+const approvalBusy = ref(false)
+const approvalError = ref('')
+async function answerApproval(status: 'approved' | 'changes', note: string, name: string, version: number) {
+  if (!data.value) return
+  approvalBusy.value = true; approvalError.value = ''
+  try {
+    await $fetch(`/api/view/${props.refId}/approval`, { method: 'POST', body: { version, status, note, name } })
+    await load()
+  } catch (e: any) { approvalError.value = errText(e, 'Could not send your answer'); await load() } finally { approvalBusy.value = false }
+}
 
 const icons: Record<string, string> = {
   share: 'M8 10V2M5 5l3-3 3 3M3 9v4h10V9',
@@ -1090,8 +1104,9 @@ useHead(() => ({ title: data.value ? `${data.value.artifact.title} · Artifact H
   <div v-if="error" class="center">
     <Card class="w-full max-w-sm">
       <CardHeader>
-        <CardTitle as="h1">{{ error.status === 404 ? 'Not available' : 'Could not open this' }}</CardTitle>
-        <CardDescription>{{ error.status === 404 ? 'No artifact is served at this address. A share link may have been revoked, or the artifact deleted.' : error.message }}</CardDescription>
+        <CardTitle as="h1">{{ error.status === 404 ? 'Not available' : error.status === 410 ? 'Link expired' : 'Could not open this' }}</CardTitle>
+        <CardDescription v-if="error.status === 410" data-expired>{{ expiredNotice(error.sharedBy) }}</CardDescription>
+        <CardDescription v-else>{{ error.status === 404 ? 'No artifact is served at this address. A share link may have been revoked, or the artifact deleted.' : error.message }}</CardDescription>
       </CardHeader>
       <CardContent v-if="error.status === 404" class="grid gap-2">
         <p class="text-sm text-muted-foreground">Owner? Sign in to open it from your library.</p>
@@ -1167,6 +1182,12 @@ useHead(() => ({ title: data.value ? `${data.value.artifact.title} · Artifact H
         <IconBtn :label="previousVersion ? 'Compare with previous version' : 'Needs a second version'" :aria-disabled="!previousVersion" :class="{ 'opacity-50': !previousVersion }" data-compare-btn @click="previousVersion && startCompare()"><Columns2 /></IconBtn>
         <span v-if="!isLive" class="hide-sm text-xs text-muted-foreground">Viewing an older version</span>
       </div>
+      <ApprovalBar
+        v-if="data.approval && (!isOwner || data.approval.status !== 'waiting')"
+        :approval="data.approval" :version="data.artifact.version" :is-live="isLive" :open="threadTotals.open" :done="threadTotals.done"
+        :shared-by="data.sharedBy ?? null" :can-answer="!isOwner && isLive" :guest="isGuestLink" :link="isGuestLink" :busy="approvalBusy" :error="approvalError"
+        @answer="answerApproval"
+      />
       <div class="pill">
         <template v-if="sizeEnabled">
           <ViewportMenu :model-value="currentSize" :zoom="sizeLabel" @update:model-value="setSize" />

@@ -1,3 +1,4 @@
+import type { Approval } from '#shared/approval'
 export interface Anchor {
   selector: string
   tag: string
@@ -42,6 +43,9 @@ export interface ViewData {
   /** Append a URL-encoded board path for its picture. */
   thumbBase: string
   comments: Comment[]
+  /** The answer given for the version on screen (waiting until someone answers), and who shared the link. */
+  approval?: Approval
+  sharedBy?: string | null
 }
 
 /** What the in-frame editor reports about the selected element. */
