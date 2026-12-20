@@ -2,7 +2,7 @@
 
 The bar around the page gets quieter, the screen size moves into a menu, the page sits in a frame on a grey surface, and a bar under the page steps through the versions. No restyle: tokens and components are the existing ones (dropdown menu, buttons, tooltips).
 
-Reproduce: `node docs/viewer-gui-patterns/shots.mjs t1` (viewport menu and frame, 28 checks) and `node docs/viewer-gui-patterns/shots.mjs p2` (bar and versions, 21 checks). Pictures in `img/`.
+Reproduce: `node docs/viewer-gui-patterns/shots.mjs t1` (viewport menu and frame, 27 checks) and `node docs/viewer-gui-patterns/shots.mjs p2` (bar and versions, 21 checks). Pictures in `img/`.
 
 ## What it does
 
