@@ -10,6 +10,7 @@ Four changes to the artifact viewer, from the spec boards 01 to 04. No restyle: 
 | T3 | [T3-before-after.md](T3-before-after.md) | "Changed in vN" card in the thread |
 | P1 | [P1-point-to-click.md](P1-point-to-click.md) | Spec v2: Review on C, markers that collect as drafts, Send N, states of board 05 |
 | P2 | [P2-viewer-shell.md](P2-viewer-shell.md) | Spec v2: icon bar, viewport menu, frame label, version bar, Make live |
+| P3 | [P3-compare.md](P3-compare.md) | Spec v2: compare bar and frame labels, Make vN live dialog, result card "Changed in vN", outline of the element |
 
 ## Reproducing the screenshots
 

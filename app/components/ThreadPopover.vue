@@ -138,6 +138,7 @@ const mac = import.meta.client && /Mac|iPhone|iPad/.test(navigator.platform)
       <div class="meta"><strong>{{ who(r) }}</strong><span class="muted">{{ ago(r.created_at) }}</span></div>
       <p v-if="r.body" class="msg">{{ r.body }}</p>
       <CommentAttachments :ref-id="refId" :items="r.attachments ?? []" />
+      <p v-if="thread && frameBase && r.author_kind === 'model' && r.at_version && r.at_version > thread.version" class="muted note" data-published>Claude published <strong>v{{ r.at_version }}</strong> · affects comment {{ number }}</p>
       <ChangeCard
         v-if="thread && frameBase && r.author_kind === 'model' && r.at_version && r.at_version > thread.version"
         :ref-id="refId" :frame-base="frameBase" :thread="thread" :version="r.at_version" :can-act="canComment"

@@ -28,7 +28,10 @@ export async function run({ page, shot, B, api }) {
   // --- the card with before and after -----------------------------------------------------------------------------------
   await open(t1)
   await page.waitForSelector('[data-change-card][data-state="found"]')
-  ok('the card carries the counters', (await page.textContent('[data-change-label]')).trim() === 'Changed in v2 · 1 file · +1 \u22121', await page.textContent('[data-change-label]'))
+  ok('the card says what changed in which version', (await page.textContent('[data-change-label]')).trim() === 'Changed in v2', await page.textContent('[data-change-label]'))
+  ok('and counts the lines and elements', (await page.textContent('[data-change-summary]')).trim() === '+1 \u22121 \u00b7 1 element changed', await page.textContent('[data-change-summary]'))
+  ok('the card is announced politely', await page.getAttribute('[data-change-card]', 'aria-live') === 'polite')
+  ok('the thread says which comment it affects', /Claude published\s*v2\s*·\s*affects comment \d+/.test(await page.textContent('[data-published]')), await page.textContent('[data-published]'))
   const sides = await page.$$eval('[data-change-card] figure', fs => fs.map(f => ({ side: f.dataset.side, caption: f.querySelector('figcaption').textContent, what: f.querySelector('.what').textContent.trim(), doc: f.querySelector('iframe').getAttribute('srcdoc') })))
   ok('before and after sit side by side', sides.map(s => s.side).join() === 'before,after' && sides[0].caption === 'Before · v1' && sides[1].caption === 'After · v2', JSON.stringify(sides.map(s => s.caption)))
   ok('each side names the element and its text', /h1\s+“Pricing”/.test(sides[0].what) && /h1\s+“Pricing that scales”/.test(sides[1].what), JSON.stringify(sides.map(s => s.what)))
@@ -44,7 +47,11 @@ export async function run({ page, shot, B, api }) {
 
   // --- Compare opens v1 | v2 ---------------------------------------------------------------------------------------------------------------------
   await page.click('[data-act="compare"]'); await page.waitForSelector('[data-compare]'); await page.waitForTimeout(900)
-  ok('Compare opens the pair v1 and v2', /v1\s*↔\s*v2/.test(await page.textContent('[data-pair]')), await page.textContent('[data-pair]'))
+  ok('Compare opens the pair v1 and v2', /v1\s*vs\s*v2/.test(await page.textContent('[data-pair]')), await page.textContent('[data-pair]'))
+  const outlined = async side => page.frameLocator(`[data-side="${side}"] iframe`).locator('div[data-hub-overlay]').evaluateAll(els => els.some(e => /rgb\(26, 127, 55\)/.test(getComputedStyle(e).borderTopColor) && e.style.display === 'block'))
+  ok('the changed element is outlined in green in the newer page', await outlined('after'))
+  ok('and not in the older one', !(await outlined('before')))
+  ok('the frame labels say version, size and dimensions', /^v1 · /.test(await page.textContent('[data-side="before"] .lbl')) && /\d+ × \d+|fills/.test(await page.textContent('[data-side="after"] .lbl')), await page.textContent('[data-side="after"] .lbl'))
   await shot('t3-02-compare-opened')
   await page.keyboard.press('Escape'); await page.waitForSelector('[data-compare]', { state: 'detached' })
 
@@ -60,7 +67,8 @@ export async function run({ page, shot, B, api }) {
   // --- element not found ---------------------------------------------------------------------------------------------------------------------------------------
   await open(t2)
   await page.waitForSelector('[data-change-card][data-state="gone"]')
-  ok('a removed element says so', (await page.textContent('[data-change-gone]')).trim() === 'Element changed or removed')
+  ok('a removed element says so', (await page.textContent('[data-change-label]')).trim() === 'Changed in v2 \u00b7 element not found', await page.textContent('[data-change-label]'))
+  ok('and offers no verdict, only Compare', await page.locator('[data-change-card] [data-act="looks-good"], [data-change-card] [data-act="not-yet"]').count() === 0)
   ok('and Compare stays', await page.locator('[data-change-card] [data-act="compare"]').count() === 1)
   await shot('t3-04-element-gone')
   await page.keyboard.press('Escape')

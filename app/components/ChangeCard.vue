@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import type { Comment } from '~/types'
 import { Button } from '@/components/ui/button'
-import { changeLabel } from '#shared/versionDiff'
+import { countsLabel } from '#shared/versionDiff'
 import { brief } from '#shared/elementMatch'
 import { fetchChanges, locateElement, type Changes, type FoundElement } from '~/utils/elementChange'
 
@@ -39,7 +39,10 @@ onMounted(load)
 
 /** Nothing changed in this version: the reply stays plain text. */
 const hidden = computed(() => state.value === 'ready' && !changes.value?.files.length)
-const label = computed(() => (changes.value ? changeLabel(props.version, changes.value.files) : `Changed in v${props.version}`))
+/** The card's heading; without the element to show it says so ("Changed in v5 · element not found"). */
+const label = computed(() => (state.value === 'ready' && !found.value && props.thread.anchor ? `Changed in v${props.version} · element not found` : `Changed in v${props.version}`))
+/** "+2 −1 · 1 element changed": lines over the changed files, and the one element the thread is about. */
+const summary = computed(() => (changes.value && found.value ? `${countsLabel(changes.value.files)} · ${found.value.before.html === found.value.after.html ? 'element unchanged' : '1 element changed'}` : ''))
 
 const dir = computed(() => (props.thread.board?.includes('/') ? props.thread.board.slice(0, props.thread.board.lastIndexOf('/') + 1) : ''))
 const baseFor = (v: number) => encodeURI(props.frameBase.replace(/@\d+\/$/, `@${v}/`) + dir.value)
@@ -54,8 +57,8 @@ const sides = computed(() => (found.value ? [
 </script>
 
 <template>
-  <section v-if="!hidden" class="card" :aria-label="`Changed in v${version}`" :aria-busy="state === 'loading'" data-change-card :data-state="state === 'ready' ? (found ? 'found' : 'gone') : state">
-    <p class="label" data-change-label>{{ label }}</p>
+  <section v-if="!hidden" class="card" :aria-label="`Changed in v${version}`" :aria-busy="state === 'loading'" aria-live="polite" data-change-card :data-state="state === 'ready' ? (found ? 'found' : 'gone') : state">
+    <p class="label" data-change-label :data-change-gone="state === 'ready' && !found && thread.anchor ? '' : undefined">{{ label }}</p>
 
     <div v-if="state === 'loading'" class="pair" data-change-loading aria-hidden="true">
       <i class="sk" /><i class="sk" />
@@ -68,11 +71,11 @@ const sides = computed(() => (found.value ? [
         <p class="what"><code>{{ s.el.tag }}</code> {{ s.el.text ? `“${brief(s.el.text, 40)}”` : '' }}</p>
       </figure>
     </div>
-    <p v-else-if="thread.anchor" class="gone" data-change-gone>Element changed or removed</p>
+    <p v-if="summary" class="sum" data-change-summary>{{ summary }}</p>
 
     <div class="actions">
       <Button size="xs" variant="outline" data-act="compare" @click="emit('compare', version - 1, version)">Compare</Button>
-      <template v-if="canAct && !thread.resolved">
+      <template v-if="canAct && !thread.resolved && (found || !thread.anchor)">
         <Button size="xs" data-act="looks-good" @click="emit('looksGood')">Looks good</Button>
         <Button size="xs" variant="outline" data-act="not-yet" @click="emit('notYet')">Not yet</Button>
       </template>
@@ -90,6 +93,7 @@ iframe { width: 100%; height: 84px; border: 1px solid var(--border); border-radi
 .what { margin: 0; font-size: 11px; color: var(--muted-foreground); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .what code { font: inherit; font-weight: 600; color: var(--foreground); }
 .gone { margin: 0; font-size: 13px; color: var(--muted-foreground); }
+.sum { margin: 0; font-size: 12px; color: var(--muted-foreground); font-variant-numeric: tabular-nums; }
 .sk { display: block; height: 84px; border-radius: var(--radius-md); background: var(--hover); animation: pulse 1.4s ease-in-out infinite; }
 .actions { display: flex; flex-wrap: wrap; gap: 6px; }
 @keyframes pulse { 50% { opacity: .5; } }

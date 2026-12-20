@@ -45,7 +45,7 @@ export async function run({ page, shot, B, api, browser }) {
   await page.click('[data-make-live]'); await page.waitForSelector('[role="alertdialog"]')
   ok('it asks before doing anything', /Make v2 live\?/.test(await page.textContent('[role="alertdialog"]')))
   await shot('p2-03-make-live-ask')
-  await page.click('[role="alertdialog"] button:has-text("Not now")'); await page.waitForTimeout(400)
+  await page.click('[role="alertdialog"] button:has-text("Cancel")'); await page.waitForTimeout(400)
   ok('Cancel changes nothing', (await view()).versions.length === 3 && (await line()) === 'v2 · v3 live')
   await page.click('[data-make-live]'); await page.waitForSelector('[role="alertdialog"]')
   await page.click('[role="alertdialog"] button:has-text("Make v2 live")'); await page.waitForTimeout(1800)

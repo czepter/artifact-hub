@@ -622,7 +622,10 @@ const previousVersion = computed(() => {
   const at = data.value?.artifact.version ?? 0
   return Math.max(0, ...(data.value?.versions ?? []).map(v => v.version).filter(v => v < at)) || null
 })
-function startCompare(to?: number, from?: number) {
+/** The element a thread is about, outlined in the newer page while comparing from its card. */
+const compareFocus = ref<{ selector: string, text: string } | null>(null)
+function startCompare(to?: number, from?: number, focus?: Anchor | null) {
+  compareFocus.value = focus ? { selector: focus.selector, text: focus.text } : null
   const d = data.value
   if (!d) return
   const target = to ?? d.artifact.version
@@ -1157,10 +1160,11 @@ useHead(() => ({ title: data.value ? `${data.value.artifact.title} · Artifact H
             <SelectItem value="live">v{{ data.artifact.live }} · Live</SelectItem>
             <SelectItem v-for="v in data.versions" :key="v.version" :value="String(v.version)">v{{ v.version }}{{ v.label ? ` · ${v.label}` : '' }}</SelectItem>
             <SelectSeparator />
-            <SelectItem :value="COMPARE" :disabled="!previousVersion" data-compare-item>Compare with previous<span v-if="!previousVersion" class="ml-2 text-xs text-muted-foreground">No earlier version</span></SelectItem>
+            <SelectItem :value="COMPARE" :disabled="!previousVersion" data-compare-item>Compare<span v-if="!previousVersion" class="ml-2 text-xs text-muted-foreground">Needs a second version</span></SelectItem>
           </SelectContent>
         </Select>
-        <IconBtn label="Compare with previous version" :disabled="!previousVersion" data-compare-btn @click="startCompare()"><Columns2 /></IconBtn>
+        <!-- aria-disabled, not disabled: a disabled button gets no tooltip, and the tooltip is what says why. -->
+        <IconBtn :label="previousVersion ? 'Compare with previous version' : 'Needs a second version'" :aria-disabled="!previousVersion" :class="{ 'opacity-50': !previousVersion }" data-compare-btn @click="previousVersion && startCompare()"><Columns2 /></IconBtn>
         <span v-if="!isLive" class="hide-sm text-xs text-muted-foreground">Viewing an older version</span>
       </div>
       <div class="pill">
@@ -1301,14 +1305,14 @@ useHead(() => ({ title: data.value ? `${data.value.artifact.title} · Artifact H
         @resolve="toggleResolve"
         @save-email="saveEmail"
         @context="applyContext"
-        @compare="(from: number, to: number) => startCompare(to, from)"
+        @compare="(from: number, to: number) => startCompare(to, from, selected?.anchor)"
         @close="dismissPopover"
       />
       </div>
       <CompareView
         v-if="compare"
         :ref-id="refId" :data="data" :board="reviewBoard ?? 'index.html'" :from="compare.from" :to="compare.to" :size="currentSize"
-        :can-write="isOwner" :notice="compareNotice"
+        :can-write="isOwner" :notice="compareNotice" :focus="compareFocus"
         @close="compare = null" @pair="comparePair" @make-live="(v: number) => { makeLiveVersion = v; makeLiveAsk = v }"
       />
     </main>
@@ -1422,10 +1426,10 @@ useHead(() => ({ title: data.value ? `${data.value.artifact.title} · Artifact H
     <AlertDialogContent>
       <AlertDialogHeader>
         <AlertDialogTitle>Make v{{ makeLiveVersion }} live?</AlertDialogTitle>
-        <AlertDialogDescription>Everyone with a link will see it. It is published as a new version, so nothing is lost: every version stays in the version menu.</AlertDialogDescription>
+        <AlertDialogDescription>Everyone with the link will see v{{ makeLiveVersion }}. You can switch back anytime.</AlertDialogDescription>
       </AlertDialogHeader>
       <AlertDialogFooter>
-        <AlertDialogCancel>Not now</AlertDialogCancel>
+        <AlertDialogCancel>Cancel</AlertDialogCancel>
         <AlertDialogAction @click="makeLive">Make v{{ makeLiveVersion }} live</AlertDialogAction>
       </AlertDialogFooter>
     </AlertDialogContent>
