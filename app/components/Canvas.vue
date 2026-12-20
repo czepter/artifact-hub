@@ -14,7 +14,7 @@ import { boardKey, noteKey, refOfKey, useCanvasSelection } from '~/composables/u
 import { ButtonGroup } from '@/components/ui/button-group'
 
 import { TOOL_KEYS, TOOL_ORDER, type Tool } from '~/utils/canvasTools'
-import { fitScale, frameFor, presetOf, type SizeKey } from '#shared/viewport'
+import { fitNote, fitScale, frameCaption, frameFor, presetOf, type SizeKey } from '#shared/viewport'
 
 const props = defineProps<{
   data: ViewData
@@ -1109,7 +1109,9 @@ watch([tx, ty, k, worldEl, pctEl], () => {
 const frameInfo = computed(() => {
   const b = isCanvas.value ? boards.value.find(x => x.path === focusBoard.value) : boards.value[0]
   const f = b ? frameOf(b) : null
-  return b && f ? { path: b.path, w: f.w, h: f.h, k: k.value, narrow: f.narrow } : null
+  if (!b || !f) return null
+  const preset = presetOf(props.sizes?.[b.path])
+  return { path: b.path, w: f.w, h: f.h, k: k.value, narrow: f.narrow, caption: frameCaption(preset, f, k.value), note: fitNote(preset, size, k.value) }
 })
 const firstBoard = computed(() => boards.value[0]?.path ?? null)
 const selectedBoardPath = computed(() => selectedBoard.value)
@@ -1195,6 +1197,8 @@ watch(isCanvas, () => nextTick(() => fit()))
         :class="{ interacting: interacting === b.path, selected: selection.has(boardKey(b.path)) && !focusBoard && isCanvas, full: focusBoard === b.path, framed: !!frameOf(b) }"
         :style="{ left: b.x + 'px', top: b.y + 'px', width: dims(b).w + 'px', height: dims(b).h + 'px', visibility: focusBoard && focusBoard !== b.path ? 'hidden' : 'visible' }"
       >
+        <!-- Over a framed board: which preset it is laid out at, the size it was laid out in, and how far it is scaled down. -->
+        <div v-if="frameInfo && frameInfo.path === b.path" class="frame-lbl" data-ki data-frame-label :style="{ '--ki': kiNow() }">{{ frameInfo.caption }}</div>
         <CanvasBoardTitle
           v-if="isCanvas && !focusBoard" :board="b" :k="titleK" :ki-now="kiNow" :can-edit="canvasLevel" :renaming="renamingBoard === b.path" :drawing="creationTool"
           @rename="startRename(b)" @commit="(v) => commitRename(b, v)" @tweaks="emit('openTweaks', b.path)" @export="emit('exportBoard', b.path)" @focus="enterFocus(b.path)" @play="emit('play', b.path)"
@@ -1337,7 +1341,8 @@ watch(isCanvas, () => nextTick(() => fit()))
 .canvas.tool { cursor: crosshair; }
 .canvas.page { background: var(--bg); background-image: none; }
 .canvas.page.framed { background: var(--canvas-bg); background-image: radial-gradient(var(--canvas-dot) 1px, transparent 1px); }
-.canvas .board.framed { box-shadow: 0 0 0 1px var(--line), 0 8px 28px rgb(0 0 0 / .14); border-radius: 2px; }
+.frame-lbl { position: absolute; left: 0; bottom: 100%; padding-bottom: 5px; transform-origin: 0 100%; transform: scale(var(--ki, 1)); font: 500 11px/1.2 var(--font); color: var(--muted-foreground); white-space: nowrap; pointer-events: none; }
+.canvas .board.framed, .canvas.page .board.framed { box-shadow: 0 0 0 1px var(--line), 0 8px 28px rgb(0 0 0 / .14); border-radius: 2px; }
 .canvas.focus { background: #0e0d0c; background-image: none; }
 .world { position: absolute; left: 0; top: 0; transform-origin: 0 0; }
 .world.anim { transition: transform .28s cubic-bezier(.2, .7, .2, 1); }

@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { Archive, ArchiveRestore, X, ArrowLeft, ChevronDown, Copy, Download, ImageIcon, PanelRight, Pencil, Pin, Play, RefreshCw, Share2, Trash2, Library, ArrowRightLeft } from '@lucide/vue'
+import { Archive, ArchiveRestore, Columns2, X, ArrowLeft, ChevronDown, Copy, Download, ImageIcon, PanelRight, Pencil, Pin, Play, RefreshCw, Share2, Trash2, Library, ArrowRightLeft } from '@lucide/vue'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
 import { Badge } from '@/components/ui/badge'
@@ -19,7 +19,7 @@ import type { PaletteCommand } from '~/components/CanvasCommandPalette.vue'
 import type { ViewerMode } from '~/components/ReviewModeSwitch.vue'
 import type { PageAction } from '~/components/PageContextMenu.vue'
 import { draftsKey, parseDrafts, sendAll, sendable, serializeDrafts, isSendable, sendLabel } from '#shared/drafts'
-import { DEFAULT_SIZE, contextChip, frameLabel, isSizeKey, narrowNote, presetForDigit, type SizeKey } from '#shared/viewport'
+import { DEFAULT_SIZE, contextChip, isSizeKey, narrowNote, presetForDigit, zoomLabel, type SizeKey } from '#shared/viewport'
 
 const props = defineProps<{ refId: string }>()
 
@@ -36,7 +36,7 @@ interface CanvasApi {
   editCmd: (board: string, msg: Record<string, unknown>) => void
   reloadBoard: (path: string) => void
   firstBoard: string | null
-  frameInfo: { path: string, w: number, h: number, k: number, narrow: boolean } | null
+  frameInfo: { path: string, w: number, h: number, k: number, narrow: boolean, caption: string, note: string } | null
   retryBoard: (path: string) => void
   selectedBoardPath: string | null
   focusBoard: string | null
@@ -600,14 +600,14 @@ function setSize(key: SizeKey) {
   if (key !== DEFAULT_SIZE && hasBoards.value && !canvasRef.value?.focusBoard) canvasRef.value?.enterFocus(sizeBoard.value)
   sizeByBoard[sizeBoard.value] = key
 }
-/** "390 × 844 · 70 %" and, for a board narrower than the preset, the note saying so. */
+/** "70 %" beside the viewport button, and the note when the page is shown smaller than its preset (narrow board, small window). */
 const sizeLabel = computed(() => {
   const f = canvasRef.value?.frameInfo
-  return f ? frameLabel(f, f.k) : ''
+  return f ? zoomLabel(f.k) : ''
 })
 const sizeNote = computed(() => {
   const f = canvasRef.value?.frameInfo
-  return f?.narrow ? narrowNote(f.w) : ''
+  return f ? (f.narrow ? narrowNote(f.w) : f.note) : ''
 })
 const sizeHint = computed(() => (hasBoards.value && !canvasRef.value?.focusBoard && currentSize.value !== DEFAULT_SIZE ? 'Open the board to see it at this size' : ''))
 
@@ -645,6 +645,7 @@ async function makeLive() {
     const r = await $fetch<{ version: number }>(`/api/artifacts/${d.artifact.id}/make-live`, { method: 'POST', body: { version: v, baseVersion: d.artifact.live } })
     compareNotice.value = `v${v} is live as v${r.version}`
     void invalidate('artifacts', 'dashboard')
+    if (!compare.value) pinnedVersion.value = null // out of the old version, onto the new live one
     await load()
   } catch (e: any) { compareNotice.value = errText(e, 'Could not make this version live') }
 }
@@ -1153,18 +1154,18 @@ useHead(() => ({ title: data.value ? `${data.value.artifact.title} · Artifact H
         <Select v-model="versionKey">
           <SelectTrigger size="sm" class="w-auto gap-2" aria-label="Version"><SelectValue /></SelectTrigger>
           <SelectContent>
-            <SelectItem value="live">Live (v{{ data.artifact.live }})</SelectItem>
+            <SelectItem value="live">v{{ data.artifact.live }} · Live</SelectItem>
             <SelectItem v-for="v in data.versions" :key="v.version" :value="String(v.version)">v{{ v.version }}{{ v.label ? ` · ${v.label}` : '' }}</SelectItem>
             <SelectSeparator />
             <SelectItem :value="COMPARE" :disabled="!previousVersion" data-compare-item>Compare with previous<span v-if="!previousVersion" class="ml-2 text-xs text-muted-foreground">No earlier version</span></SelectItem>
           </SelectContent>
         </Select>
+        <IconBtn label="Compare with previous version" :disabled="!previousVersion" data-compare-btn @click="startCompare()"><Columns2 /></IconBtn>
         <span v-if="!isLive" class="hide-sm text-xs text-muted-foreground">Viewing an older version</span>
       </div>
       <div class="pill">
         <template v-if="sizeEnabled">
-          <SizeSwitch :model-value="currentSize" @update:model-value="setSize" />
-          <span v-if="sizeLabel" class="hide-sm whitespace-nowrap px-2 tabular-nums text-xs text-muted-foreground" data-size-label>{{ sizeLabel }}</span>
+          <ViewportMenu :model-value="currentSize" :zoom="sizeLabel" @update:model-value="setSize" />
           <span v-if="sizeNote" class="hide-sm whitespace-nowrap pr-2 text-xs text-muted-foreground" role="status" data-size-note>{{ sizeNote }}</span>
           <span v-else-if="sizeHint" class="hide-sm whitespace-nowrap px-2 text-xs text-muted-foreground" role="status">{{ sizeHint }}</span>
         </template>
@@ -1172,7 +1173,7 @@ useHead(() => ({ title: data.value ? `${data.value.artifact.title} · Artifact H
           :mode="mode" :can-edit="isOwner" :edit-disabled="editBlocked" :can-review="canInspect" :review-loading="pageLoading"
           :edit-title="isLive ? 'Edit this board visually' : 'Switch to the live version to edit'" @update:mode="setMode"
         />
-        <IconBtn label="Present" :disabled="editMode" @click="present"><Play /></IconBtn>
+        <IconBtn label="Present" class="hide-sm" :disabled="editMode" @click="present"><Play /></IconBtn>
         <Popover v-if="isOwner" :open="shareOpen" @update:open="(o: boolean) => { shareOpen = o; if (o) loadShares() }">
           <!-- The anchor sits outside the Tooltip: a PopoverTrigger nested in a Tooltip registers with the
                tooltip's positioner, the popover then has no anchor and opens off-screen. -->
@@ -1262,6 +1263,10 @@ useHead(() => ({ title: data.value ? `${data.value.artifact.title} · Artifact H
       <CanvasToolbar v-if="editMode && hasBoards && !canvasRef?.focusBoard && !presenting" v-model:tool="tool" :tool-lock="toolLock" @tool-lock="(l) => (toolLock = l)" />
       <Button v-if="presenting && !data.canvas?.boards" class="exit-present" variant="secondary" size="icon-sm" aria-label="Exit presentation (Esc)" title="Exit (Esc)" @click="endPresent"><X /></Button>
       <div v-if="commentMode && !draft && !presenting && !compare" class="hint" :class="{ denied: noAccess || blockedHover }" role="status" data-hint>{{ hintText }}</div>
+      <div v-if="data.versions.length > 1 && !presenting && !editMode && !compare" class="vbar-wrap">
+        <p v-if="compareNotice" class="vnote" role="status" data-version-notice>{{ compareNotice }}</p>
+        <VersionBar :versions="data.versions.map(v => v.version)" :current="data.artifact.version" :live="data.artifact.live" :can-write="isOwner" @step="(v: number) => { compareNotice = ''; pinnedVersion = v === data!.artifact.live ? null : v }" @make-live="(v: number) => { makeLiveVersion = v; makeLiveAsk = v }" />
+      </div>
       <div v-if="drafts.length && !sidebarOpen && !draft && !presenting && !editMode && !compare && canReview" class="draftbar" data-draftbar>
         <span>{{ drafts.length === 1 ? '1 draft' : `${drafts.length} drafts` }}</span>
         <Button size="sm" :disabled="!online || !sendable(drafts).length" @click="sendDrafts">{{ sendLabel(sendable(drafts).length) }}</Button>
@@ -1459,7 +1464,9 @@ useHead(() => ({ title: data.value ? `${data.value.artifact.title} · Artifact H
 .exit-present { position: absolute; top: 12px; right: 12px; z-index: 20; opacity: .6; transition: opacity .2s; }
 .exit-present:hover, .exit-present:focus-visible { opacity: 1; }
 .offline { position: absolute; top: 0; left: 0; right: 0; z-index: 20; display: flex; flex-wrap: wrap; gap: 4px 10px; justify-content: center; padding: 6px 12px; font-size: 13px; background: var(--fg); color: var(--bg); }
-.draftbar { position: absolute; left: 50%; bottom: 16px; transform: translateX(-50%); z-index: 14; display: flex; align-items: center; gap: 12px; padding: 6px 6px 6px 14px; background: var(--panel); border: 1px solid var(--line); border-radius: 999px; box-shadow: 0 6px 24px rgb(0 0 0 / .2); font-size: 13px; }
+.vbar-wrap { position: absolute; left: 12px; bottom: 12px; z-index: 14; display: grid; gap: 6px; justify-items: start; }
+.vnote { margin: 0; padding: 4px 10px; border-radius: 999px; background: var(--fg); color: var(--bg); font-size: 12px; }
+.draftbar { position: absolute; right: 12px; bottom: 64px; z-index: 14; display: flex; align-items: center; gap: 12px; padding: 6px 6px 6px 14px; background: var(--panel); border: 1px solid var(--line); border-radius: 999px; box-shadow: 0 6px 24px rgb(0 0 0 / .2); font-size: 13px; }
 .hint { position: absolute; top: 12px; left: 50%; transform: translateX(-50%); background: var(--fg); color: var(--bg); padding: 6px 12px; border-radius: 999px; font-size: 13px; pointer-events: none; }
 .popover { position: absolute; z-index: 15; max-height: calc(100% - 16px); }
 .side { grid-column: 2; grid-row: 1; margin: 10px 10px 10px 0; border: 1px solid var(--line); border-radius: 14px; box-shadow: 0 4px 18px rgb(0 0 0 / .14); background: var(--panel); overflow: auto; padding: 10px; display: flex; flex-direction: column; gap: 6px; min-height: 0; }
