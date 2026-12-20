@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import type { Comment, ViewData, Anchor, PageMenu } from '~/types'
+import type { Comment, DraftItem, ViewData, Anchor, PageMenu } from '~/types'
 import { orderedNoteIds, type Canvas as CanvasT, type CanvasOp } from '#shared/canvasOps'
 import { type AlignMode, type BindTargetBox, type Box, type GeomItem, HANDLES, contentOutside, fitPenPoints, smoothPath, unionBox, alignPatches, bindTargetAt, distributePatches, boxesIntersect, constrainCreate, isDirected, itemBox, noteBox, noteGeometry, noteHit, normBox, resolveArrow, round1 } from '#shared/canvasGeometry'
 import { deleteOps, detachBinds, groupKeys, nudgeOps, patchOps } from '#shared/canvasItemOps'
@@ -35,7 +35,9 @@ const props = defineProps<{
   selectedId: string | null
   /** The thread the pointer is over in the panel (or the pin under the pointer): its pin and row light up together. */
   hoverId?: string | null
-  draft: { board: string, anchor: Anchor } | null
+  /** Markers not sent yet, in the order they were placed; the one whose composer is open is `activeDraftId`. */
+  drafts: DraftItem[]
+  activeDraftId: string | null
   /** Performs window.artifact storage calls on behalf of a frame (runs with the viewer's session). */
   rpc: (req: { op: string, scope: string, key?: unknown, value?: unknown, prefix?: unknown }) => Promise<unknown>
   hello: () => unknown
@@ -73,6 +75,11 @@ const emit = defineEmits<{
   commentAt: [board: string, anchor: Anchor | null]
   /** Ctrl+1..4 pressed inside a page. */
   sizeKey: [digit: string]
+  reviewKey: []
+  /** The pointer is over something that cannot be picked (an iframe); the outline sits on its parent instead. */
+  blocked: [on: boolean]
+  selectDraft: [id: string]
+  removeDraft: [id: string]
 }>()
 
 interface BoardView { group?: string, path: string, x: number, y: number, w: number, h: number, title: string, interactive: boolean, expand: string, src: string, locked: boolean, autosize?: boolean }
@@ -87,6 +94,8 @@ const focusBoard = ref<string | null>(null) // one board expanded to fill the wi
 const focusMode = ref<'fit' | 'play'>('fit') // fit: the whole board letterboxed into the window; play: the board at the window's full width, scrolling when taller
 const frames = new Map<string, HTMLIFrameElement>()
 const pins = reactive<Record<string, { x: number, y: number }>>({})
+/** Threads whose element was not found in this version: their marker stays where it was, dashed. */
+const orphan = reactive<Record<string, boolean>>({})
 const panning = ref(false)
 // While editing, frame URLs are frozen so a save (new version) never reloads the board under the editor.
 const frozenSrc = ref<Record<string, string> | null>(null)
@@ -945,6 +954,10 @@ function onMessage(e: MessageEvent) {
     emit('editReload', board.path)
   } else if (d.type === 'hub:size-key' && typeof d.digit === 'string') {
     emit('sizeKey', d.digit)
+  } else if (d.type === 'hub:review-key') {
+    emit('reviewKey')
+  } else if (d.type === 'hub:blocked' && props.commentMode) {
+    emit('blocked', !!d.on)
   } else if (d.type === 'hub:ready') {
     frameReady[board.path] = true; delete frameFailed[board.path]
     postTo(board.path, { type: 'hub:comment-mode', enabled: props.commentMode })
@@ -965,7 +978,15 @@ function onMessage(e: MessageEvent) {
     const status: Record<string, boolean> = {}
     for (const it of d.items as { id: string, rect: { x: number, y: number, w: number, h: number } | null }[]) {
       const c = props.data.comments.find(c => c.id === it.id)
-      if (!it.rect || !c) { delete pins[it.id]; status[it.id] = false; continue }
+      if (!c) { delete pins[it.id]; delete orphan[it.id]; continue }
+      // An element that is gone keeps its marker where it was placed (dashed grey) instead of vanishing.
+      if (!it.rect) {
+        status[it.id] = false; orphan[it.id] = true
+        if (c.anchor?.click) pins[it.id] = { x: board.x + c.anchor.click.x, y: board.y + c.anchor.click.y }
+        else delete pins[it.id]
+        continue
+      }
+      delete orphan[it.id]
       const rel = c.anchor?.rel ?? { x: 0.5, y: 0.5 }
       pins[it.id] = { x: board.x + it.rect.x + rel.x * it.rect.w, y: board.y + it.rect.y + rel.y * it.rect.h }
       status[it.id] = true
@@ -1034,17 +1055,22 @@ function broadcast(msg: unknown) {
   for (const b of boards.value) postTo(b.path, msg)
 }
 
-const draftPos = computed(() => {
-  const d = props.draft
-  if (!d) return null
+const posOf = (d: DraftItem) => {
   const b = boards.value.find(b => b.path === d.board)
   return b ? { x: b.x + d.anchor.click.x, y: b.y + d.anchor.click.y } : null
+}
+/** Where the open composer's marker is (the composer is placed next to it). */
+const draftPos = computed(() => {
+  const d = props.drafts.find(d => d.id === props.activeDraftId)
+  return d ? posOf(d) : null
 })
+/** Unsent markers on the board in view, each with the number it will get once sent. */
+const draftPins = computed(() => props.drafts
+  .map((d, i) => ({ d, n: numbers.value.size + i + 1, pos: posOf(d) }))
+  .filter(x => x.pos && (!focusBoard.value || x.d.board === focusBoard.value)))
 
 const visiblePins = computed(() => props.data.comments.filter(c => !c.parent_id && pins[c.id] && (!focusBoard.value || c.board === focusBoard.value)))
 const numbers = computed(() => new Map(props.data.comments.filter(x => !x.parent_id).map((c, i) => [c.id, i + 1])))
-/** An unsent marker already carries the number it will get: the next free one. */
-const draftNumber = computed(() => numbers.value.size + 1)
 const view = computed(() => ({ tx: tx.value, ty: ty.value, k: k.value }))
 const getView = () => view.value // a function, so the minimap (not this render) tracks the pan
 // Pan/zoom is written straight to the DOM so wheel events do not re-render this component.
@@ -1107,7 +1133,9 @@ function endpoint(n: NoteView, which: 'start' | 'end') {
 const creatingPen = computed(() => { const p = creating.value?.pts; if (!p) return ''; const st = Math.ceil(p.length / 250); return smoothPath(st > 1 ? p.filter((_, i) => i % st === 0 || i === p.length - 1) : p) })
 const inCanvasPage = computed(() => isCanvas.value && !focusBoard.value)
 
-defineExpose({ frameInfo, retryBoard, tweaksUpdate, zoomToSelection, align, distribute, boardAtPoint, editCmd, reloadBoard, firstBoard, selectedBoardPath, navKeys, fit, centerOn, pins, broadcast, view, draftPos, enterFocus, exitFocus, step, startPresent, focusBoard, focusIndex, boardCount: computed(() => boards.value.length), selectBoard, selectNote, zoomAt })
+/** Some board in view is still on its way. */
+const loading = computed(() => boards.value.some(b => frameStatus(b.path) === 'loading'))
+defineExpose({ loading, frameInfo, retryBoard, tweaksUpdate, zoomToSelection, align, distribute, boardAtPoint, editCmd, reloadBoard, firstBoard, selectedBoardPath, navKeys, fit, centerOn, pins, broadcast, view, draftPos, enterFocus, exitFocus, step, startPresent, focusBoard, focusIndex, boardCount: computed(() => boards.value.length), selectBoard, selectNote, zoomAt })
 
 let ro: ResizeObserver | undefined
 onMounted(() => {
@@ -1240,9 +1268,9 @@ watch(isCanvas, () => nextTick(() => fit()))
         :key="c.id"
         class="pin"
         data-ki
-        :class="{ selected: selectedId === c.id, resolved: c.resolved, linked: hoverId === c.id }"
+        :class="{ selected: selectedId === c.id, resolved: c.resolved, linked: hoverId === c.id, orphan: orphan[c.id] }"
         :style="{ '--ki': kiNow(), left: pins[c.id]!.x + 'px', top: pins[c.id]!.y + 'px', transform: `translate(-50%, -100%) scale(var(--ki))` }"
-        :aria-label="`Comment ${numbers.get(c.id)}, ${c.resolved ? 'resolved' : 'open'}`"
+        :aria-label="`Comment ${numbers.get(c.id)}, ${c.resolved ? 'resolved' : 'open'}${orphan[c.id] ? ', moved' : ''}`"
         :aria-pressed="selectedId === c.id"
         :data-pin="c.id"
         @click.stop="emit('select', c.id)"
@@ -1253,7 +1281,24 @@ watch(isCanvas, () => nextTick(() => fit()))
       >
         <span>{{ numbers.get(c.id) }}</span>
       </Button>
-      <span v-if="draftPos" class="pin draft" data-ki data-pin-draft role="img" :aria-label="`Comment ${draftNumber}, not sent yet`" :style="{ '--ki': kiNow(), left: draftPos.x + 'px', top: draftPos.y + 'px', transform: `translate(-50%, -100%) scale(var(--ki))` }"><span>{{ draftNumber }}</span></span>
+      <Button
+        v-for="p in draftPins"
+        :key="p.d.id"
+        variant="ghost"
+        class="pin draft"
+        data-ki
+        data-pin-draft
+        :data-draft="p.d.id"
+        :class="{ active: p.d.id === activeDraftId, failed: p.d.status === 'failed' }"
+        :style="{ '--ki': kiNow(), left: p.pos!.x + 'px', top: p.pos!.y + 'px', transform: `translate(-50%, -100%) scale(var(--ki))` }"
+        :aria-label="`Comment ${p.n}, ${p.d.status === 'failed' ? 'not sent, failed' : p.d.status === 'sending' ? 'sending' : 'not sent yet'}`"
+        :aria-pressed="p.d.id === activeDraftId"
+        @click.stop="emit('selectDraft', p.d.id)"
+        @keydown.delete.prevent="emit('removeDraft', p.d.id)"
+        @keydown.backspace.prevent="emit('removeDraft', p.d.id)"
+      >
+        <span>{{ p.n }}</span>
+      </Button>
     </div>
 
     <CanvasMinimap v-if="showMinimap" :items="mapItems" :get-view="getView" :size="size" @jump="(x, y) => centerOn(x, y)" />
@@ -1327,7 +1372,14 @@ watch(isCanvas, () => nextTick(() => fit()))
 .pin.linked:not(.selected) { outline: 3px solid color-mix(in srgb, var(--brand) 45%, transparent); opacity: 1; }
 .pin:focus-visible { outline: 3px solid var(--fg); outline-offset: 2px; }
 /* Not sent yet: a white marker with a blue ring, so it reads as a proposal rather than a thread. */
-.pin.draft { background: #fff; color: var(--brand); border-color: var(--brand); pointer-events: none; }
+.pin.draft { background: #fff; color: var(--brand); border-color: var(--brand); }
+.pin.draft:hover { background: #fff; color: var(--brand); }
+.pin.draft.active { outline: 3px solid color-mix(in srgb, var(--brand) 45%, transparent); }
+.pin.draft.failed { color: var(--destructive, #c4281c); border-color: var(--destructive, #c4281c); }
+/* The element of this thread is gone from the version on screen: grey, dashed, where it was placed. */
+.pin.orphan { background: #fff; color: #6b7280; border: 2px dashed #8a8f98; box-shadow: none; opacity: .9; }
+/* Touch targets: a marker is at least 32 px where there is no hover or the window is narrow. */
+@media (max-width: 640px), (pointer: coarse) { .pin { width: 32px; height: 32px; } }
 .zoom { position: absolute; right: 12px; bottom: 12px; width: fit-content; }
 .focusbar { z-index: 6; position: absolute; left: 50%; bottom: 14px; transform: translateX(-50%); display: flex; align-items: center; gap: 4px; background: rgb(28 27 25 / .88); color: #fff; border-radius: 999px; padding: 4px; backdrop-filter: blur(8px); box-shadow: 0 6px 24px rgb(0 0 0 / .35); max-width: calc(100% - 24px); opacity: .92; transition: opacity .2s; }
 .focusbar:hover { opacity: 1; }

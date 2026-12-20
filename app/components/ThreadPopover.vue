@@ -17,6 +17,11 @@ const props = defineProps<{
   number?: number
   versionNote?: string
   detached?: boolean
+  /** The version on screen: a thread whose element is gone says it moved in this one. */
+  currentVersion?: number
+  /** draft: what was typed and attached before (a draft keeps its text while another marker is being edited). */
+  initialBody?: string
+  initialFiles?: Attachment[]
   /** draft: the size and version the comment will be saved with, e.g. "Laptop 1440 · v4" */
   context?: string
   /** The viewer's frame base, for rendering the before/after of a change card. */
@@ -36,9 +41,11 @@ const emit = defineEmits<{
   saveEmail: [email: string]
   context: [comment: Comment]
   compare: [from: number, to: number]
+  /** draft: the text or files changed; the viewer keeps them with the marker. */
+  draftChange: [body: string, files: Attachment[]]
 }>()
 
-const body = ref('')
+const body = ref(props.initialBody ?? '')
 const email = ref('')
 const box = ref<{ $el: HTMLElement }>()
 const mailBox = ref<{ $el: HTMLElement }>()
@@ -58,7 +65,8 @@ const threadChip = computed(() => (props.thread ? contextChip(props.thread.size,
 
 // Files pasted with Ctrl+V are uploaded right away and posted together with the comment.
 const MAX = { bytes: 10 * 1024 * 1024, count: 6 }
-const staged = ref<(Attachment & { local?: string })[]>([])
+const staged = ref<(Attachment & { local?: string })[]>([...(props.initialFiles ?? [])])
+watch([body, staged], () => { if (props.mode === 'draft') emit('draftChange', body.value, [...staged.value]) }, { deep: true })
 const uploading = ref(0)
 const localError = ref('')
 
@@ -87,7 +95,8 @@ function onPaste(e: ClipboardEvent) {
 
 const canSend = computed(() => !props.busy && !uploading.value && (!!body.value.trim() || staged.value.length > 0))
 
-const failed = ref(false)
+const failed = ref(props.mode === 'draft' && !!props.error)
+watch(() => props.error, (e) => { if (e && props.mode === 'draft') failed.value = true })
 function send() {
   const text = body.value.trim()
   if (!canSend.value) return
@@ -114,13 +123,14 @@ const mac = import.meta.client && /Mac|iPhone|iPad/.test(navigator.platform)
         <span class="muted">{{ ago(thread.created_at) }}</span>
         <Button v-if="threadChip" variant="outline" size="xs" class="rounded-full" title="Show the page as it was when this was written" @click="emit('context', thread!)">{{ threadChip }}</Button>
         <Badge v-else-if="versionNote" variant="outline">{{ versionNote }}</Badge>
-        <Badge v-if="detached" variant="destructive" title="The element this comment points to was not found in this version">detached</Badge>
+        <Badge v-if="detached" variant="outline" class="moved" data-moved title="The element this comment points to was not found in this version">Moved · v{{ currentVersion }}</Badge>
       </template>
-      <span v-else class="muted ctx">New comment on <strong>{{ target?.tag }}</strong><template v-if="target?.text"> “{{ target.text.slice(0, 48) }}”</template><Badge v-if="context" variant="outline" class="ml-1.5 align-middle" data-context>{{ context }}</Badge></span>
+      <span v-else class="muted ctx">Comment on <strong>{{ target?.tag }}</strong><template v-if="context"> · <Badge variant="outline" class="align-middle" data-context>{{ context }}</Badge></template></span>
       <Button class="ml-auto" variant="ghost" size="icon-xs" aria-label="Close" @click="emit('close')"><X /></Button>
     </header>
 
     <template v-if="mode === 'thread' && thread">
+      <p v-if="detached" class="muted note" data-moved-note>The element changed. Showing the comment at its last place.</p>
       <p v-if="thread.body" class="msg">{{ thread.body }}</p>
       <CommentAttachments :ref-id="refId" :items="thread.attachments ?? []" />
     </template>
@@ -147,7 +157,8 @@ const mac = import.meta.client && /Mac|iPhone|iPad/.test(navigator.platform)
         v-model="body"
         class="min-h-16 resize-y"
         rows="3"
-        :placeholder="mode === 'draft' ? (boardName ? `Comment on ${boardName}, or paste an image…` : 'Write a comment, or paste an image…') : (boardName ? `Reply on ${boardName}, or paste an image…` : 'Reply, or paste an image…')"
+        :placeholder="mode === 'draft' ? 'What should change here?' : (boardName ? `Reply on ${boardName}, or paste an image…` : 'Reply, or paste an image…')"
+        :aria-label="mode === 'draft' ? 'Comment' : 'Reply'"
         @paste="onPaste"
         @keydown.meta.enter.prevent="send"
         @keydown.ctrl.enter.prevent="send"
@@ -165,12 +176,11 @@ const mac = import.meta.client && /Mac|iPhone|iPad/.test(navigator.platform)
       <div class="row">
         <Button size="sm" :disabled="!canSend" @click="send">{{ failed ? 'Retry' : mode === 'draft' ? 'Comment' : 'Reply' }}</Button>
         <Button v-if="mode === 'thread' && thread" size="sm" variant="outline" @click="emit('resolve')">{{ thread.resolved ? 'Reopen' : 'Resolve' }}</Button>
-        <Button v-if="mode === 'draft'" size="sm" variant="outline" @click="emit('close')">Cancel</Button>
       </div>
     </template>
     <p v-else class="muted">This link is view-only.</p>
 
-    <p v-if="error || localError" class="err" role="alert">{{ error && failed ? `${error.replace(/[.!\s]+$/, '')}. Your text is still here.` : error || localError }}</p>
+    <p v-if="error || localError" class="err" role="alert">{{ error && failed ? 'Couldn’t send. Your text is still here.' : error || localError }}</p>
   </div>
 </template>
 
@@ -180,6 +190,8 @@ const mac = import.meta.client && /Mac|iPhone|iPad/.test(navigator.platform)
 .ctx { flex: 1; min-width: 0; overflow-wrap: anywhere; }
 .who { overflow-wrap: anywhere; }
 .num { background: var(--primary); color: var(--primary-foreground); border-radius: 999px; min-width: 22px; height: 22px; display: inline-grid; place-items: center; font-size: 12px; font-weight: 600; font-variant-numeric: tabular-nums; }
+.note { margin: 0; font-size: 12px; }
+.err { margin: 0; font-size: 12px; color: var(--destructive, #c4281c); }
 .msg { margin: 0; white-space: pre-wrap; overflow-wrap: anywhere; }
 .reply { border-top: 1px solid var(--border); padding-top: 10px; display: grid; gap: 2px; }
 .meta { display: flex; gap: 8px; font-size: 13px; }

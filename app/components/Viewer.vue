@@ -9,7 +9,7 @@ import { Popover, PopoverAnchor, PopoverContent, PopoverTrigger } from '@/compon
 import { Select, SelectContent, SelectItem, SelectSeparator, SelectTrigger, SelectValue } from '@/components/ui/select'
 import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip'
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuLabel, DropdownMenuSeparator, DropdownMenuTrigger } from '@/components/ui/dropdown-menu'
-import type { Anchor, Comment, ViewData, EditSel, PageMenu } from '~/types'
+import type { Anchor, Attachment, Comment, DraftItem, ViewData, EditSel, PageMenu } from '~/types'
 import { CONTAINER_TAGS, paletteHtml, type PaletteKind } from '#shared/palette'
 import { applyCanvasOps, mergeOps, type CanvasOp } from '#shared/canvasOps'
 import type { TreeNode } from './LayerTree.vue'
@@ -18,6 +18,7 @@ import { TOOL_KEYS, TOOL_LABELS, TOOL_ORDER, type Tool } from '~/utils/canvasToo
 import type { PaletteCommand } from '~/components/CanvasCommandPalette.vue'
 import type { ViewerMode } from '~/components/ReviewModeSwitch.vue'
 import type { PageAction } from '~/components/PageContextMenu.vue'
+import { draftsKey, parseDrafts, sendAll, sendable, serializeDrafts, isSendable, sendLabel } from '#shared/drafts'
 import { DEFAULT_SIZE, contextChip, frameLabel, isSizeKey, narrowNote, presetForDigit, type SizeKey } from '#shared/viewport'
 
 const props = defineProps<{ refId: string }>()
@@ -28,6 +29,7 @@ interface CanvasApi {
   broadcast: (m: unknown) => void
   view: { tx: number, ty: number, k: number }
   draftPos: { x: number, y: number } | null
+  loading: boolean
   startPresent: () => void
   exitFocus: () => void
   navKeys: (enabled: boolean) => void
@@ -55,7 +57,12 @@ const pinnedVersion = ref<number | null>(null)
 const COMPARE = '__compare'
 const versionKey = computed<string>({ get: () => (pinnedVersion.value ? String(pinnedVersion.value) : 'live'), set: (v) => { if (v === COMPARE) startCompare(); else pinnedVersion.value = v === 'live' ? null : Number(v) } })
 const commentMode = ref(false)
-const draft = ref<{ board: string, anchor: Anchor } | null>(null)
+// Markers set and not sent yet. One has its composer open (`draft`); the others wait, with their text, in the panel.
+const drafts = ref<DraftItem[]>([])
+const activeDraftId = ref<string | null>(null)
+const draft = computed(() => drafts.value.find(d => d.id === activeDraftId.value) ?? null)
+/** After a "Send N" in which some drafts arrived and some did not. */
+const outcome = ref<{ sent: number, failed: number } | null>(null)
 const selectedId = ref<string | null>(null)
 const showResolved = ref(false)
 const located = reactive<Record<string, boolean>>({})
@@ -527,18 +534,37 @@ const canInspect = computed(() => !!data.value)
 const editBlocked = computed(() => !isLive.value || presenting.value)
 function modeAllowed(m: ViewerMode) { return m === 'view' || (m === 'edit' ? isOwner.value && !editBlocked.value : canInspect.value) }
 let panelBeforeReview: boolean | null = null
+/** A phone-sized viewer shows the comments as a full-screen sheet, so Review must not open it over the page. */
+const compactViewer = () => import.meta.client && window.innerWidth <= 640
 watch(commentMode, (on) => {
-  if (on) { panelBeforeReview = sidebarOpen.value; sidebarOpen.value = true }
+  if (on) { panelBeforeReview = sidebarOpen.value; if (!compactViewer()) sidebarOpen.value = true }
   else if (panelBeforeReview !== null) { sidebarOpen.value = panelBeforeReview; panelBeforeReview = null }
 })
 async function setMode(m: ViewerMode) {
   if (m === mode.value || !modeAllowed(m)) return
   if (m === 'edit') return toggleEdit() // turns comment mode off itself
   if (editMode.value) await stopEdit()
-  if (m === 'review') { commentMode.value = true; return }
+  if (m === 'review') { if (pageLoading.value) return; commentMode.value = true; return }
   commentMode.value = false
+  blockedHover.value = false
   closePopover()
 }
+/** The page is still loading: Review waits until there is something to point at. */
+const pageLoading = computed(() => !data.value || !!canvasRef.value?.loading)
+/** C switches Review on and off. */
+function toggleReview() {
+  if (editMode.value || presenting.value || compare.value) return
+  void setMode(mode.value === 'review' ? 'view' : 'review')
+}
+/** The pointer is over something that cannot be picked (a nested page, a drawing surface). */
+const blockedHover = ref(false)
+/** The line over the page in Review: what to do, or why a click will not do it. */
+const hintText = computed(() => {
+  if (noAccess.value) return 'Ask the owner for comment access'
+  if (pageLoading.value) return 'Loading page…'
+  if (blockedHover.value) return 'Can’t select inside this element. Comment on the whole block instead.'
+  return canReview.value ? 'Click anything on the page to comment on it' : 'Read-only: you can look at comments, not add them'
+})
 
 // ---- board scoping: which board "This board" and a new panel comment refer to -------------------
 const boardTitles = computed<Record<string, string>>(() => (hasBoards.value ? Object.fromEntries(Object.entries(effectiveCanvas.value?.boards ?? {}).map(([p, b]: [string, any]) => [p, b?.title || p])) : {}))
@@ -655,12 +681,51 @@ onBeforeUnmount(() => clearTimeout(noAccessTimer))
 /** The thread under the pointer, in the panel or on a pin: both light up together. */
 const hoverId = ref<string | null>(null)
 
+const newDraftId = () => `d${Date.now().toString(36)}${Math.random().toString(36).slice(2, 7)}`
+
+/** The marker being edited stays when it has something to send (it waits in the panel) and goes when it is empty. */
+function parkActiveDraft() {
+  const d = draft.value
+  if (!d) return
+  if (isSendable(d)) { if (d.status === 'editing') d.status = 'saved' }
+  else drafts.value = drafts.value.filter(x => x.id !== d.id)
+  activeDraftId.value = null
+}
+
 function onTarget(t: { board: string, anchor: Anchor }) {
   if (!canReview.value) return showNoAccess()
-  draft.value = t
+  if (pageLoading.value || !data.value) return
+  parkActiveDraft()
+  const d: DraftItem = { id: newDraftId(), board: t.board, anchor: t.anchor, body: '', files: [], size: sizeByBoard[t.board] ?? DEFAULT_SIZE, version: data.value.artifact.version, status: 'editing', error: '' }
+  drafts.value = [...drafts.value, d]
+  activeDraftId.value = d.id
   lastBoard.value = t.board
   selectedId.value = null
   formError.value = ''
+  outcome.value = null
+}
+
+function selectDraft(id: string) {
+  if (activeDraftId.value === id) return
+  parkActiveDraft()
+  const d = drafts.value.find(x => x.id === id)
+  if (!d) return
+  if (d.status === 'saved') d.status = 'editing'
+  activeDraftId.value = id
+  selectedId.value = null
+  lastBoard.value = d.board
+  if (!sidebarOpen.value && !commentMode.value) void setMode('review')
+}
+function removeDraft(id: string) {
+  drafts.value = drafts.value.filter(d => d.id !== id)
+  if (activeDraftId.value === id) activeDraftId.value = null
+  if (!drafts.value.length) outcome.value = null
+}
+function onDraftChange(body: string, files: Attachment[]) {
+  const d = draft.value
+  if (!d) return
+  d.body = body; d.files = files
+  if (d.status === 'failed') { d.status = 'editing'; d.error = '' } // editing again clears the error of the last try
 }
 
 async function post(path: string, body?: unknown) {
@@ -670,15 +735,58 @@ async function post(path: string, body?: unknown) {
   return r
 }
 
-async function submitDraft(body: string, attachmentIds: string[] = []) {
-  if (!draft.value) return
-  busy.value = true
+const postDraft = (d: DraftItem) => post('comments', { body: d.body.trim(), attachmentIds: d.files.map(f => f.id), board: d.board, anchor: d.anchor, version: d.version, size: d.size })
+
+// ---- offline: drafts stay on this device and go out when the connection is back --------------------------------
+const online = ref(true)
+onMounted(() => {
+  online.value = navigator.onLine
+  const up = () => { online.value = true; if (canReview.value && sendable(drafts.value).length) void sendDrafts() }
+  const down = () => { online.value = false }
+  window.addEventListener('online', up); window.addEventListener('offline', down)
+  onBeforeUnmount(() => { window.removeEventListener('online', up); window.removeEventListener('offline', down) })
+})
+const storeKey = computed(() => (data.value ? draftsKey(data.value.artifact.id) : ''))
+watch(storeKey, (key) => {
+  if (!key || drafts.value.length) return
+  try {
+    const saved = parseDrafts<DraftItem>(localStorage.getItem(key), d => typeof d.board === 'string' && isSizeKey(d.size) && typeof d.version === 'number' && !!d.anchor && typeof (d.anchor as any).tag === 'string' && typeof (d.anchor as any).click?.x === 'number')
+    if (saved.length) drafts.value = saved
+  } catch {}
+}, { immediate: true })
+watch(drafts, () => { if (storeKey.value) try { localStorage.setItem(storeKey.value, serializeDrafts(drafts.value)) } catch {} }, { deep: true })
+
+/** The composer's own send: this one marker, now (or, offline, once the connection is back). */
+async function submitDraft(body?: string, attachmentIds?: string[]) {
+  const d = draft.value
+  if (!d || d.status === 'sending') return
+  void body; void attachmentIds // the text and files are already on the draft (onDraftChange)
+  if (!online.value) { d.status = 'saved'; activeDraftId.value = null; return }
+  d.status = 'sending'; d.error = ''
+  try {
+    await postDraft(d)
+    removeDraft(d.id)
+    await load()
+  } catch (e: any) { d.status = 'failed'; d.error = errText(e, 'Could not post') }
+}
+
+let sendingAll = false
+/** "Send N": every draft with something to send, one after the other. Drafts that fail stay, marked, for a retry. */
+async function sendDrafts() {
+  if (sendingAll || !online.value) return
+  const todo = sendable(drafts.value)
+  if (!todo.length) return
+  sendingAll = true
+  outcome.value = null
   formError.value = ''
   try {
-    await post('comments', { body, attachmentIds, board: draft.value.board, anchor: draft.value.anchor, version: data.value!.artifact.version, size: sizeByBoard[draft.value.board] ?? DEFAULT_SIZE })
-    draft.value = null
-    await load()
-  } catch (e: any) { formError.value = e?.statusMessage ?? 'Could not post' } finally { busy.value = false }
+    const r = await sendAll(todo, d => postDraft(d).then(() => {}).catch((e) => { throw new Error(errText(e, 'Could not post')) }), (d) => { d.status = 'sending'; d.error = '' })
+    for (const f of r.failed) { const d = drafts.value.find(x => x.id === f.id); if (d) { d.status = 'failed'; d.error = f.error } }
+    drafts.value = drafts.value.filter(d => !r.sent.includes(d.id))
+    if (activeDraftId.value && !drafts.value.some(d => d.id === activeDraftId.value)) activeDraftId.value = null
+    outcome.value = r.failed.length && r.sent.length ? { sent: r.sent.length, failed: r.failed.length } : null
+    if (r.sent.length) await load()
+  } finally { sendingAll = false }
 }
 
 async function reply(body: string, attachmentIds: string[] = []) {
@@ -711,7 +819,7 @@ function select(id: string) {
   selectedId.value = same ? null : id
   const b = roots.value.find(c => c.id === id)?.board
   if (!same && b) lastBoard.value = b
-  draft.value = null
+  parkActiveDraft()
   formError.value = ''
   const p = canvasRef.value?.pins[id]
   if (p && !same) canvasRef.value?.centerOn(p.x, p.y)
@@ -725,8 +833,13 @@ function deselect() {
 
 function closePopover() {
   selectedId.value = null
-  draft.value = null
+  parkActiveDraft()
   formError.value = ''
+}
+/** Esc or the close button: a marker being written is thrown away, an open thread is just closed. */
+function dismissPopover() {
+  if (draft.value) removeDraft(draft.value.id)
+  closePopover()
 }
 
 // The popover sits at the marker, in stage coordinates, and follows pan and zoom.
@@ -817,13 +930,14 @@ const icons: Record<string, string> = {
 function closeMenu() { menuOpen.value = false; shareOpen.value = false }
 // Esc closes an open comment popover first, then leaves comment mode.
 function onEscape() {
-  if (draft.value || selectedId.value) closePopover()
+  if (draft.value || selectedId.value) dismissPopover()
   else if (commentMode.value) void setMode('view')
 }
 function onDocKey(e: KeyboardEvent) {
   if ((e.target as HTMLElement)?.closest?.('[role="menu"]')) return // an open menu owns the keyboard
   if (e.ctrlKey && !e.metaKey && !e.altKey && !e.shiftKey && onSizeKey(e.key) && !(e.target as HTMLElement)?.closest('input, textarea, select, [contenteditable]')) e.preventDefault()
   if (compare.value) return // the compare view owns Esc and the arrows; nothing behind it reacts
+  if (e.key.toLowerCase() === 'c' && !e.ctrlKey && !e.metaKey && !e.altKey && !e.shiftKey && !(e.target as HTMLElement)?.closest('input, textarea, select, [contenteditable]')) toggleReview()
   if (e.key === 'Escape' && commentMode.value && !(e.target as HTMLElement)?.closest('input, textarea, select, [contenteditable]')) onEscape()
   if (e.key === 'Escape') { closeMenu(); if (renaming.value) renaming.value = false; endPresent() }
   if (editMode.value && (e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'z' && !(e.target as HTMLElement)?.closest('input, textarea, select, [contenteditable]')) { e.preventDefault(); void undo() }
@@ -1055,7 +1169,7 @@ useHead(() => ({ title: data.value ? `${data.value.artifact.title} · Artifact H
           <span v-else-if="sizeHint" class="hide-sm whitespace-nowrap px-2 text-xs text-muted-foreground" role="status">{{ sizeHint }}</span>
         </template>
         <ReviewModeSwitch
-          :mode="mode" :can-edit="isOwner" :edit-disabled="editBlocked" :can-review="canInspect"
+          :mode="mode" :can-edit="isOwner" :edit-disabled="editBlocked" :can-review="canInspect" :review-loading="pageLoading"
           :edit-title="isLive ? 'Edit this board visually' : 'Switch to the live version to edit'" @update:mode="setMode"
         />
         <IconBtn label="Present" :disabled="editMode" @click="present"><Play /></IconBtn>
@@ -1091,7 +1205,8 @@ useHead(() => ({ title: data.value ? `${data.value.artifact.title} · Artifact H
       </div>
     </header>
 
-    <main ref="stageRef" class="stage">
+    <main ref="stageRef" class="stage" :aria-busy="pageLoading">
+      <div v-if="!online" class="offline" role="status" data-offline><strong>You’re offline</strong><span>Drafts are saved on this device and sent when you’re back.</span></div>
       <div class="stage-body" :inert="!!compare" :aria-hidden="compare ? 'true' : undefined">
       <Canvas
         ref="canvasRef"
@@ -1107,10 +1222,15 @@ useHead(() => ({ title: data.value ? `${data.value.artifact.title} · Artifact H
         :sizes="sizeByBoard"
         :selected-id="selectedId"
         :hover-id="hoverId"
-        :draft="draft"
+        :drafts="drafts"
+        :active-draft-id="activeDraftId"
         :rpc="rpc"
         :hello="hello"
         @target="onTarget"
+        @select-draft="selectDraft"
+        @remove-draft="removeDraft"
+        @review-key="toggleReview"
+        @blocked="(on: boolean) => (blockedHover = on)"
         @select="select"
         @hover="(id: string | null) => (hoverId = id)"
         @deselect="deselect"
@@ -1141,11 +1261,15 @@ useHead(() => ({ title: data.value ? `${data.value.artifact.title} · Artifact H
       />
       <CanvasToolbar v-if="editMode && hasBoards && !canvasRef?.focusBoard && !presenting" v-model:tool="tool" :tool-lock="toolLock" @tool-lock="(l) => (toolLock = l)" />
       <Button v-if="presenting && !data.canvas?.boards" class="exit-present" variant="secondary" size="icon-sm" aria-label="Exit presentation (Esc)" title="Exit (Esc)" @click="endPresent"><X /></Button>
-      <div v-if="commentMode && !draft && !presenting && !compare" class="hint" :class="{ denied: noAccess }" role="status" data-hint>{{ noAccess ? 'Ask the owner for comment access' : canReview ? 'Click anything on the page to comment on it' : 'Read-only: you can look at comments, not add them' }}</div>
+      <div v-if="commentMode && !draft && !presenting && !compare" class="hint" :class="{ denied: noAccess || blockedHover }" role="status" data-hint>{{ hintText }}</div>
+      <div v-if="drafts.length && !sidebarOpen && !draft && !presenting && !editMode && !compare && canReview" class="draftbar" data-draftbar>
+        <span>{{ drafts.length === 1 ? '1 draft' : `${drafts.length} drafts` }}</span>
+        <Button size="sm" :disabled="!online || !sendable(drafts).length" @click="sendDrafts">{{ sendLabel(sendable(drafts).length) }}</Button>
+      </div>
 
       <ThreadPopover
         v-if="popoverOpen && !presenting && !editMode && !compare"
-        :key="draft ? 'draft' : selectedId!"
+        :key="draft ? `draft-${draft.id}` : selectedId!"
         class="popover"
         :ref-id="refId"
         :style="popoverStyle"
@@ -1158,18 +1282,22 @@ useHead(() => ({ title: data.value ? `${data.value.artifact.title} · Artifact H
         :version-note="selected && selected.version !== data.artifact.version ? `v${selected.version}` : ''"
         :detached="!!selected?.anchor && located[selected.id] === false"
         :frame-base="data.frameBase"
-        :context="draft ? contextChip(sizeByBoard[draft.board] ?? DEFAULT_SIZE, data.artifact.version) ?? '' : ''"
+        :context="draft ? contextChip(draft.size, draft.version) ?? '' : ''"
+        :current-version="data.artifact.version"
+        :initial-body="draft?.body"
+        :initial-files="draft?.files"
         :can-comment="canComment"
         :needs-email="needsEmail"
-        :busy="busy"
-        :error="formError"
+        :busy="draft ? draft.status === 'sending' : busy"
+        :error="draft ? draft.error : formError"
+        @draft-change="onDraftChange"
         @submit="submitDraft"
         @reply="reply"
         @resolve="toggleResolve"
         @save-email="saveEmail"
         @context="applyContext"
         @compare="(from: number, to: number) => startCompare(to, from)"
-        @close="closePopover"
+        @close="dismissPopover"
       />
       </div>
       <CompareView
@@ -1245,6 +1373,14 @@ useHead(() => ({ title: data.value ? `${data.value.artifact.title} · Artifact H
         :needs-email="needsEmail"
         :busy="busy"
         :error="draft ? '' : formError"
+        :drafts="drafts"
+        :active-draft-id="activeDraftId"
+        :outcome="outcome"
+        :offline="!online"
+        @send-drafts="sendDrafts"
+        @select-draft="selectDraft"
+        @remove-draft="removeDraft"
+        @start-review="setMode('review')"
         @select="select"
         @hover="(id: string | null) => (hoverId = id)"
         @hide="sidebarOpen = false"
@@ -1322,6 +1458,8 @@ useHead(() => ({ title: data.value ? `${data.value.artifact.title} · Artifact H
 .ghost { position: fixed; z-index: 1000; pointer-events: none; padding: 6px 12px; border-radius: 8px; background: var(--primary); color: var(--primary-foreground); font: 600 12px/1 system-ui, sans-serif; box-shadow: 0 6px 20px rgb(0 0 0 / .25); }
 .exit-present { position: absolute; top: 12px; right: 12px; z-index: 20; opacity: .6; transition: opacity .2s; }
 .exit-present:hover, .exit-present:focus-visible { opacity: 1; }
+.offline { position: absolute; top: 0; left: 0; right: 0; z-index: 20; display: flex; flex-wrap: wrap; gap: 4px 10px; justify-content: center; padding: 6px 12px; font-size: 13px; background: var(--fg); color: var(--bg); }
+.draftbar { position: absolute; left: 50%; bottom: 16px; transform: translateX(-50%); z-index: 14; display: flex; align-items: center; gap: 12px; padding: 6px 6px 6px 14px; background: var(--panel); border: 1px solid var(--line); border-radius: 999px; box-shadow: 0 6px 24px rgb(0 0 0 / .2); font-size: 13px; }
 .hint { position: absolute; top: 12px; left: 50%; transform: translateX(-50%); background: var(--fg); color: var(--bg); padding: 6px 12px; border-radius: 999px; font-size: 13px; pointer-events: none; }
 .popover { position: absolute; z-index: 15; max-height: calc(100% - 16px); }
 .side { grid-column: 2; grid-row: 1; margin: 10px 10px 10px 0; border: 1px solid var(--line); border-radius: 14px; box-shadow: 0 4px 18px rgb(0 0 0 / .14); background: var(--panel); overflow: auto; padding: 10px; display: flex; flex-direction: column; gap: 6px; min-height: 0; }
@@ -1334,5 +1472,10 @@ useHead(() => ({ title: data.value ? `${data.value.artifact.title} · Artifact H
   .side { grid-column: 1; grid-row: 2; margin: 0 10px 10px; max-height: 40vh; }
   .hide-sm { display: none; }
   .popover { left: 8px !important; right: 8px !important; top: auto !important; bottom: 8px; width: auto !important; max-height: 70%; }
+}
+/* Phone-sized viewer: the composer is a sheet from the bottom, the comments panel a full-screen sheet. */
+@media (max-width: 640px) {
+  .popover { left: 0 !important; right: 0 !important; bottom: 0; border-radius: 14px 14px 0 0; max-height: 80%; }
+  .shell .side:not([hidden]) { position: fixed; inset: 0; z-index: 40; max-height: none; margin: 0; border-radius: 0; }
 }
 </style>

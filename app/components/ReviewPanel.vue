@@ -1,7 +1,8 @@
 <script setup lang="ts">
-import { PanelRightClose } from '@lucide/vue'
-import type { Comment } from '~/types'
+import { PanelRightClose, X } from '@lucide/vue'
+import type { Comment, DraftItem } from '~/types'
 import { contextChip } from '#shared/viewport'
+import { draftHeading, draftNumber, isSendable, partialLabel, retryLabel, sendLabel } from '#shared/drafts'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
 import { Checkbox } from '@/components/ui/checkbox'
@@ -31,10 +32,17 @@ const props = defineProps<{
   needsEmail: boolean
   busy: boolean
   error: string
+  /** Markers set and not sent yet, in the order they were placed. */
+  drafts?: DraftItem[]
+  activeDraftId?: string | null
+  /** The last "Send N" in which some drafts arrived and some did not. */
+  outcome?: { sent: number, failed: number } | null
+  /** No connection: drafts are kept on this device and Send waits. */
+  offline?: boolean
 }>()
 const showResolved = defineModel<boolean>('showResolved', { required: true })
 const scope = defineModel<'all' | 'board'>('scope', { required: true })
-const emit = defineEmits<{ select: [id: string], hover: [id: string | null], hide: [], comment: [body: string], reply: [body: string], resolve: [], saveEmail: [email: string], context: [comment: Comment] }>()
+const emit = defineEmits<{ sendDrafts: [], selectDraft: [id: string], removeDraft: [id: string], startReview: [], select: [id: string], hover: [id: string | null], hide: [], comment: [body: string], reply: [body: string], resolve: [], saveEmail: [email: string], context: [comment: Comment] }>()
 
 const nameOf = (path: string | null | undefined) => (path ? props.boardTitles[path] ?? '' : '')
 const activeName = computed(() => nameOf(props.activeBoard))
@@ -46,6 +54,14 @@ const numberOf = (c: Comment) => props.roots.indexOf(c) + 1
 const who = (c: Comment) => (c.author_kind === 'model' ? 'Claude' : c.author_email)
 /** "Mobile 390 · v4": the size and version the comment was written at. Older comments have none. */
 const chipOf = (c: Comment) => contextChip(c.size, c.version)
+
+const draftList = computed(() => props.drafts ?? [])
+const sendableCount = computed(() => draftList.value.filter(d => d.status !== 'sending' && isSendable(d)).length)
+const failedCount = computed(() => draftList.value.filter(d => d.status === 'failed').length)
+const sending = computed(() => draftList.value.some(d => d.status === 'sending'))
+const draftNo = (i: number) => draftNumber(props.roots.length, i)
+/** After a partial send the button retries only the drafts that failed. */
+const sendText = computed(() => (failedCount.value && (props.outcome || failedCount.value === sendableCount.value) ? retryLabel(failedCount.value) : sendLabel(sendableCount.value)))
 
 const selected = computed(() => props.roots.find(c => c.id === props.selectedId) ?? null)
 /** The composer replies to the selected thread, else starts a thread on the active board. */
@@ -80,10 +96,12 @@ watch(() => props.selectedId, (id) => {
   if (!id) return
   nextTick(() => rootEl.value?.querySelector<HTMLElement>(`[data-thread="${CSS.escape(id)}"]`)?.scrollIntoView({ block: 'nearest', behavior: 'smooth' }))
 })
+/** No thread at all (not just none on this board or none open): the empty state offers the first step. */
+const noThreads = computed(() => !props.roots.length && !draftList.value.length)
 const emptyText = computed(() => {
   if (props.scoped && scope.value === 'board' && shown.value.length) return activeName.value ? `No ${showResolved.value ? '' : 'open '}threads on ${activeName.value}.` : 'Select a board to see its threads.'
-  if (!props.canComment && !props.needsEmail) return 'No comments yet.'
-  return props.reviewing ? 'No comments yet. Click anything on a board to comment on it, or write below.' : 'No comments yet. Switch to Review, then click anything on the page.'
+  if (props.roots.length && !shown.value.length) return 'No open comments.'
+  return 'No comments yet.'
 })
 </script>
 
@@ -107,8 +125,30 @@ const emptyText = computed(() => {
       </ToggleGroupItem>
     </ToggleGroup>
 
+    <section v-if="draftList.length" class="drafts" data-drafts aria-label="Drafts">
+      <h3 class="drafts-h" data-drafts-heading>{{ draftHeading(draftList.length) }}</h3>
+      <div v-for="(d, i) in draftList" :key="d.id" class="draft" :class="{ active: d.id === activeDraftId, failed: d.status === 'failed' }" :data-draft-row="d.id">
+        <Button variant="ghost" class="item h-auto whitespace-normal" :aria-pressed="d.id === activeDraftId" :aria-label="`Comment ${draftNo(i)}, not sent yet: ${d.body || 'no text yet'}`" @click="emit('selectDraft', d.id)">
+          <span class="num unsent">{{ draftNo(i) }}</span>
+          <span class="txt">
+            <span class="snip">{{ d.body || (d.files.length ? '📎 ' + d.files.map(f => f.name).join(', ') : '…') }}</span>
+            <span v-if="d.status === 'failed'" class="err" data-draft-error>Couldn’t send. Your text is still here.</span>
+            <span v-else-if="d.status === 'sending'" class="ctx">Sending…</span>
+          </span>
+        </Button>
+        <IconBtn label="Discard this draft" size="icon-xs" @click="emit('removeDraft', d.id)"><X /></IconBtn>
+      </div>
+      <p v-if="outcome" class="outcome" role="status" data-outcome>{{ partialLabel(outcome.sent, outcome.failed) }}</p>
+      <Button v-if="canComment" size="sm" class="w-full" :disabled="!sendableCount || sending || offline" data-send-drafts @click="emit('sendDrafts')">{{ sendText }}</Button>
+    </section>
+
     <label class="flex items-center gap-2 px-1 pb-1 text-sm text-muted-foreground"><Checkbox v-model="showResolved" /> Show resolved</label>
-    <p v-if="!list.length" class="muted empty">{{ emptyText }}</p>
+    <div v-if="noThreads && !list.length && canComment" class="empty-state" data-empty>
+      <strong>No comments yet</strong>
+      <span class="muted">{{ reviewing ? 'Click anything on the page to leave the first one.' : 'Press C, then click anything on the page to leave the first one.' }}</span>
+      <Button v-if="!reviewing" size="sm" variant="outline" class="w-fit" @click="emit('startReview')">Start review (C)</Button>
+    </div>
+    <p v-else-if="!list.length && !(draftList.length && !roots.length)" class="muted empty">{{ emptyText }}</p>
     <div
       v-for="c in list" :key="c.id" class="row" :class="{ linked: hoverId === c.id }" :data-thread="c.id"
       @pointerenter="emit('hover', c.id)" @pointerleave="emit('hover', null)" @focusin="emit('hover', c.id)" @focusout="emit('hover', null)"
@@ -128,7 +168,7 @@ const emptyText = computed(() => {
           <span v-if="repliesOf(c.id).length || c.resolved || (c.anchor && located[c.id] === false) || (c.version !== version && !chipOf(c))" class="flex flex-wrap items-center gap-1.5 text-xs text-muted-foreground">
             <span v-if="repliesOf(c.id).length">{{ repliesOf(c.id).length }} {{ repliesOf(c.id).length === 1 ? 'reply' : 'replies' }}</span>
             <Badge v-if="c.resolved" variant="secondary">resolved</Badge>
-            <Badge v-if="c.anchor && located[c.id] === false" variant="destructive">detached</Badge>
+            <Badge v-if="c.anchor && located[c.id] === false" variant="outline" class="moved">Moved · v{{ version }}</Badge>
             <Badge v-if="c.version !== version && !chipOf(c)" variant="outline">v{{ c.version }}</Badge>
           </span>
         </span>
@@ -155,7 +195,7 @@ const emptyText = computed(() => {
           <Button size="sm" :disabled="!body.trim() || busy" @click="send">{{ failed ? 'Retry' : target.reply ? 'Reply' : 'Comment' }}</Button>
         </div>
       </template>
-      <p v-if="error" class="text-xs text-destructive" role="alert">{{ failed ? `${error.replace(/[.!\s]+$/, '')}. Your text is still here.` : error }}</p>
+      <p v-if="error" class="text-xs text-destructive" role="alert">{{ failed ? 'Couldn’t send. Your text is still here.' : error }}</p>
     </div>
   </div>
 </template>
@@ -164,6 +204,16 @@ const emptyText = computed(() => {
 .panel { flex: 1 0 auto; display: flex; flex-direction: column; gap: 6px; }
 .head { display: flex; align-items: center; gap: 8px; padding: 0 2px 4px; }
 .empty { margin: 8px 4px; }
+.empty-state { display: grid; gap: 8px; margin: 8px 4px 12px; font-size: 13px; }
+.drafts { display: grid; gap: 4px; padding: 8px; border: 1px solid var(--line); border-radius: 10px; background: var(--bg); }
+.drafts-h { margin: 0; font-size: 12px; font-weight: 600; color: var(--muted-foreground); padding: 0 2px; }
+.draft { display: flex; align-items: flex-start; gap: 2px; border-radius: 10px; }
+.draft .item { width: auto; flex: 1; min-width: 0; }
+.draft.active .item { border-color: var(--brand); }
+.draft.failed .item { border-color: var(--destructive, #c4281c); }
+.num.unsent { background: #fff; color: var(--brand); border: 1.5px solid var(--brand); }
+.err { color: var(--destructive, #c4281c); font-size: 12px; }
+.outcome { margin: 0; font-size: 12px; color: var(--muted-foreground); }
 .row { display: grid; gap: 2px; border-radius: 10px; }
 .row.linked .item:not(.selected) { background: var(--hover); }
 .keys { margin: 0; font-size: 12px; color: var(--muted-foreground); }
@@ -174,7 +224,7 @@ const emptyText = computed(() => {
 .item.selected { border-color: var(--brand); background: var(--bg); }
 .item.resolved .snip { color: var(--muted-foreground); }
 .item.resolved .num { background: var(--muted); color: var(--muted-foreground); }
-.item.detached .num { background: var(--destructive); color: #fff; }
+.item.detached .num { background: transparent; color: var(--muted-foreground); border: 1.5px dashed var(--muted-foreground); }
 .item.detached { border-style: dashed; border-color: var(--border); }
 .num { background: var(--primary); color: var(--primary-foreground); border-radius: 999px; min-width: 22px; height: 22px; display: inline-grid; place-items: center; font-size: 12px; font-weight: 600; flex: none; font-variant-numeric: tabular-nums; }
 .txt { display: grid; gap: 2px; min-width: 0; font-size: 13px; }

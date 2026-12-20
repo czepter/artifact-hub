@@ -7,13 +7,13 @@ export type ViewerMode = 'view' | 'edit' | 'review'
 
 // One segmented switch for the viewer's three modes. Each item keeps its accessible name; the text label shows from
 // 520px up, and the active item is always labeled.
-const props = defineProps<{ mode: ViewerMode, canEdit: boolean, editDisabled: boolean, editTitle: string, canReview: boolean }>()
+const props = defineProps<{ mode: ViewerMode, canEdit: boolean, editDisabled: boolean, editTitle: string, canReview: boolean, reviewLoading?: boolean }>()
 const emit = defineEmits<{ 'update:mode': [mode: ViewerMode] }>()
 
 const items = computed(() => [
   { value: 'view' as const, label: 'View', hint: 'Look and click through', icon: MousePointer2, show: true, disabled: false },
   { value: 'edit' as const, label: 'Edit', hint: props.editTitle, icon: Pencil, show: props.canEdit, disabled: props.editDisabled },
-  { value: 'review' as const, label: 'Review', hint: 'Comment on boards and see all threads', icon: MessageSquare, show: props.canReview, disabled: false },
+  { value: 'review' as const, label: 'Review', hint: props.reviewLoading ? 'Loading page…' : 'Review mode (C)', icon: MessageSquare, show: props.canReview, disabled: !!props.reviewLoading && props.mode !== 'review' },
 ].filter(i => i.show))
 </script>
 
