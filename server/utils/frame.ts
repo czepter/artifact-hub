@@ -61,19 +61,29 @@ const BRIDGE = String.raw`<script data-hub-bridge>(function(){
     }
     return el;
   }
+  var tip = null;
   function ensureBox(){
     if (box) return box;
     box = document.createElement('div');
     box.setAttribute('data-hub-overlay', '');
-    box.style.cssText = 'position:fixed;pointer-events:none;z-index:2147483647;border:2px solid #d97757;background:rgba(217,119,87,.12);border-radius:3px;display:none;transition:all .05s';
+    box.style.cssText = 'position:fixed;pointer-events:none;z-index:2147483647;box-sizing:border-box;border:2px solid #0d6fd6;background:rgba(13,111,214,.10);border-radius:3px;display:none;transition:all .05s';
+    tip = document.createElement('div');
+    tip.setAttribute('data-hub-overlay', '');
+    tip.style.cssText = 'position:fixed;pointer-events:none;z-index:2147483647;display:none;background:#0d6fd6;color:#fff;font:600 11px/1.5 system-ui,sans-serif;padding:0 6px;border-radius:3px;white-space:nowrap;max-width:60vw;overflow:hidden;text-overflow:ellipsis';
     document.documentElement.appendChild(box);
+    document.documentElement.appendChild(tip);
     return box;
   }
+  // The outline names the element and its size, like "h1 · 260 × 26", above the box (inside it when the box touches the top edge).
   function drawHover(el){
     var b = ensureBox();
-    if (!el) { b.style.display = 'none'; return; }
+    if (!el) { b.style.display = 'none'; tip.style.display = 'none'; return; }
     var r = el.getBoundingClientRect();
-    b.style.cssText += ';display:block;left:' + r.left + 'px;top:' + r.top + 'px;width:' + r.width + 'px;height:' + r.height + 'px';
+    b.style.display = 'block'; b.style.left = r.left + 'px'; b.style.top = r.top + 'px'; b.style.width = r.width + 'px'; b.style.height = r.height + 'px';
+    tip.textContent = el.tagName.toLowerCase() + ' \u00b7 ' + Math.round(r.width) + ' \u00d7 ' + Math.round(r.height);
+    tip.style.display = 'block';
+    tip.style.left = Math.max(0, r.left) + 'px';
+    tip.style.top = (r.top >= 20 ? r.top - 20 : r.top + 2) + 'px';
   }
   function targetEl(ev){ var el = ev.target; return el && el.nodeType === 1 && !el.hasAttribute('data-hub-overlay') ? el : null; }
   function anchorOf(el, x, y){
