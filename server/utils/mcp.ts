@@ -146,7 +146,7 @@ const TOOL_SCOPE: Record<string, string> = {
 }
 
 /** `scopes` are what the grant allows; tools outside them are not offered at all. */
-export function buildMcpServer(origin: string, scopes: string[] = []) {
+export function buildMcpServer(origin: string, scopes: string[] = [], memberId: string | null = null) {
   const server = new McpServer(
     { name: 'artifact-hub', version: '0.1.0' },
     { instructions: 'Publish, version and review visual artifacts and design canvases. Call guide first.' },
@@ -195,7 +195,7 @@ export function buildMcpServer(origin: string, scopes: string[] = []) {
     description: 'Create an artifact (private to the owner). Needs index.html or canvas.json. Optional workspace (id or name; default workspace if omitted).',
     inputSchema: { title: z.string().min(1).max(200), files: z.array(fileSchema).min(1), label: z.string().max(60).optional(), workspace: z.string().optional() },
   }, ({ title, files, label, workspace }) => {
-    const r = publish({ title, files, label, workspaceId: workspace })
+    const r = publish({ title, files, label, workspaceId: workspace, createdBy: memberId })
     return text({ ...r, url: `${origin}/a/${r.id}` })
   })
 

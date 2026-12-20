@@ -148,6 +148,8 @@ export function useDb(): DatabaseSync {
   if (!cols.some(c => c.name === 'kind')) db.exec("ALTER TABLE artifacts ADD COLUMN kind TEXT NOT NULL DEFAULT 'artifact'")
   if (!cols.some(c => c.name === 'archived_at')) db.exec('ALTER TABLE artifacts ADD COLUMN archived_at TEXT')
   if (!cols.some(c => c.name === 'opens')) db.exec('ALTER TABLE artifacts ADD COLUMN opens INTEGER NOT NULL DEFAULT 0')
+  // The member who created it (the "Mine" filter); null on artifacts that predate this and on ones made without a member.
+  if (!cols.some(c => c.name === 'created_by')) db.exec('ALTER TABLE artifacts ADD COLUMN created_by TEXT')
   // OAuth codes and tokens belong to the member who approved them, with the scopes they chose.
   for (const t of ['oauth_codes', 'oauth_tokens']) {
     const c = db.prepare(`PRAGMA table_info(${t})`).all() as { name: string }[]

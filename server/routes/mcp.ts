@@ -17,7 +17,7 @@ export default defineEventHandler(async (event) => {
     return { jsonrpc: '2.0', error: { code: -32000, message: 'Method not allowed (stateless server)' }, id: null }
   }
   const body = await readBody(event)
-  const server = buildMcpServer(baseUrl(event), caller.scopes)
+  const server = buildMcpServer(baseUrl(event), caller.scopes, caller.member?.id ?? null)
   const transport = new StreamableHTTPServerTransport({ sessionIdGenerator: undefined })
   event.node.res.on('close', () => { transport.close(); server.close() })
   await server.connect(transport)

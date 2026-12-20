@@ -1,4 +1,4 @@
-import { requireEditor } from '../../utils/auth'
+import { currentMember, requireEditor } from '../../utils/auth'
 import { LIMITS, publish, cleanPath, type FileInput } from '../../utils/store'
 import { readZip } from '../../utils/unzip'
 
@@ -39,6 +39,6 @@ export default defineEventHandler(async (event) => {
   let title = String(getQuery(event).title ?? '').trim()
   const canvas = files.find(f => f.path === 'canvas.json')
   if (!title && canvas) { try { title = String(JSON.parse(Buffer.from(canvas.content, 'base64').toString('utf8')).title ?? '').trim() } catch {} }
-  const r = publish({ title: (title || 'Imported artifact').slice(0, 200), files, label: 'Imported .zip', workspaceId: getQuery(event).workspace ? String(getQuery(event).workspace) : undefined })
+  const r = publish({ title: (title || 'Imported artifact').slice(0, 200), files, label: 'Imported .zip', workspaceId: getQuery(event).workspace ? String(getQuery(event).workspace) : undefined, createdBy: currentMember(event)?.id })
   return { ...r, url: `/a/${r.id}`, files: files.length, dropped }
 })

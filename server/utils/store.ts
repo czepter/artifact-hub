@@ -33,7 +33,7 @@ export function cleanPath(raw: string): string {
 export interface FileInput { path: string, content: string, encoding?: 'utf8' | 'base64' }
 
 export interface ArtifactRow {
-  id: string, title: string, current_version: number, pinned: number, created_at: string, updated_at: string, opened_at: string | null, opens: number, workspace_id: string, kind: 'artifact' | 'shared', archived_at: string | null
+  id: string, title: string, current_version: number, pinned: number, created_at: string, updated_at: string, opened_at: string | null, opens: number, workspace_id: string, kind: 'artifact' | 'shared', archived_at: string | null, created_by: string | null
 }
 
 /** `workspaceId` (an id, see resolveWorkspaceId) limits the list to one workspace. */
@@ -84,6 +84,8 @@ export function listVersions(id: string) {
 export function publish(opts: {
   id?: string | null, title?: string, files?: FileInput[], remove?: string[],
   baseVersion?: number, label?: string, replace?: boolean, workspaceId?: string,
+  /** The member creating the artifact (only used when creating). */
+  createdBy?: string | null,
   /** Runs inside the publish transaction, just before it commits; if it throws, nothing is published. */
   inTransaction?: (id: string, version: number) => void,
 }): { id: string, version: number } {
@@ -113,7 +115,7 @@ export function publish(opts: {
     } else {
       if (!opts.title) throw createError({ statusCode: 400, statusMessage: 'title is required when creating' })
       id = randomUUID()
-      db.prepare('INSERT INTO artifacts (id, title, current_version, created_at, updated_at, workspace_id) VALUES (?, ?, 0, ?, ?, ?)').run(id, opts.title, t, t, resolveWorkspaceId(opts.workspaceId))
+      db.prepare('INSERT INTO artifacts (id, title, current_version, created_at, updated_at, workspace_id, created_by) VALUES (?, ?, 0, ?, ?, ?, ?)').run(id, opts.title, t, t, resolveWorkspaceId(opts.workspaceId), opts.createdBy ?? null)
     }
     const next = prev + 1
     db.prepare('INSERT INTO versions (artifact_id, version, label, created_at) VALUES (?, ?, ?, ?)').run(id, next, opts.label ?? null, t)
