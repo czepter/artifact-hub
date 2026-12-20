@@ -4,6 +4,7 @@ import { useDb, now } from './db'
 import { emitArtifact } from './bus'
 import { resolveWorkspaceId } from './workspaces'
 import { referencedSharedFiles, sharedPublished } from './sharedFiles'
+import { isSizeKey, type SizeKey } from '../../shared/viewport'
 
 export const LIMITS = { fileBytes: 5 * 1024 * 1024, versionBytes: 20 * 1024 * 1024, files: 500 }
 
@@ -71,8 +72,8 @@ export function readFile(id: string, version: number, path: string) {
 
 export function listVersions(id: string) {
   return useDb()
-    .prepare('SELECT version, label, created_at FROM versions WHERE artifact_id = ? ORDER BY version DESC')
-    .all(id) as unknown as { version: number, label: string | null, created_at: string }[]
+    .prepare('SELECT version, label, created_at, restored_from FROM versions WHERE artifact_id = ? ORDER BY version DESC')
+    .all(id) as unknown as { version: number, label: string | null, created_at: string, restored_from: number | null }[]
 }
 
 /**
@@ -152,6 +153,31 @@ export function publish(opts: {
   }
 }
 
+/**
+ * Makes an earlier version the live one by publishing its files as a new version (versions never change or vanish, so
+ * every other version stays in the menu). Nothing else is touched; the new version remembers which one it copies.
+ */
+export function makeLive(id: string, version: number, baseVersion: number): { version: number } {
+  const a = requireArtifact(id)
+  if (baseVersion !== a.current_version) throw createError({ statusCode: 409, statusMessage: `Changed elsewhere (live version is ${a.current_version}).` })
+  if (!Number.isInteger(version) || version < 1 || version >= a.current_version) throw createError({ statusCode: 400, statusMessage: 'Pick an earlier version.' })
+  const files = listFiles(id, version)
+  if (!files.length) throw createError({ statusCode: 404, statusMessage: `v${version} does not exist` })
+  // Already live in effect: the newest version is a copy of this one, and nothing was published after it.
+  const live = useDb().prepare('SELECT restored_from FROM versions WHERE artifact_id = ? AND version = ?').get(id, a.current_version) as { restored_from: number | null } | undefined
+  if (live?.restored_from === version) throw createError({ statusCode: 409, statusMessage: `v${version} is already live.` })
+  const copy = files.map((f) => {
+    const file = readFile(id, version, f.path)!
+    return { path: f.path, content: file.content.toString('base64'), encoding: 'base64' as const }
+  })
+  const label = `Restored from v${version}`
+  const pub = publish({
+    id, baseVersion: a.current_version, files: copy, replace: true, label,
+    inTransaction: (aid, v) => { useDb().prepare('UPDATE versions SET restored_from = ? WHERE artifact_id = ? AND version = ?').run(version, aid, v) },
+  })
+  return { version: pub.version }
+}
+
 export type TextEdit = { old_text: string, new_text: string }
 
 /** Applies edits in order; each old_text must occur exactly once or nothing is applied. */
@@ -202,7 +228,11 @@ export interface AttachmentMeta { id: string, name: string, mime: string, size: 
 export interface CommentRow {
   id: string, artifact_id: string, version: number, board: string | null, anchor: unknown,
   author_email: string, author_kind: 'person' | 'model', body: string, parent_id: string | null,
-  resolved: number, created_at: string, attachments: AttachmentMeta[]
+  resolved: number, created_at: string, attachments: AttachmentMeta[],
+  /** Screen-size preset the comment was written at; null for comments from before sizes were stored. */
+  size: SizeKey | null
+  /** Replies by Claude: the live version when it answered; null otherwise. */
+  at_version: number | null
 }
 
 export const ATTACHMENT_LIMITS = { bytes: 10 * 1024 * 1024, perComment: 6 }
@@ -240,7 +270,9 @@ export function readAttachment(artifactId: string, id: string) {
 
 export function addComment(c: {
   artifactId: string, version: number, board?: string | null, anchor?: unknown, email: string,
-  kind: 'person' | 'model', body: string, parentId?: string | null, attachmentIds?: string[],
+  kind: 'person' | 'model', body: string, parentId?: string | null, attachmentIds?: string[], size?: unknown,
+  /** A model reply records the version it was written against (the one it may just have published). */
+  atVersion?: number,
 }) {
   const body = (c.body ?? '').trim()
   const attachmentIds = [...new Set(c.attachmentIds ?? [])]
@@ -248,6 +280,7 @@ export function addComment(c: {
   if ((!body && !attachmentIds.length) || body.length > 5000) throw createError({ statusCode: 400, statusMessage: 'Comment must be 1-5000 characters' })
   const db = useDb()
   let { version, board, anchor } = c
+  let size: SizeKey | null = isSizeKey(c.size) ? c.size : null
   if (c.parentId) {
     const parent = db.prepare('SELECT * FROM comments WHERE id = ? AND artifact_id = ?').get(c.parentId, c.artifactId) as { version: number, board: string | null, anchor: string | null, parent_id: string | null } | undefined
     if (!parent) throw createError({ statusCode: 404, statusMessage: 'Parent comment not found' })
@@ -255,10 +288,12 @@ export function addComment(c: {
     version = parent.version
     board = parent.board
     anchor = parent.anchor ? JSON.parse(parent.anchor) : null
+    size = null // a reply belongs to its thread's size
   }
   const id = randomUUID()
-  db.prepare('INSERT INTO comments (id, artifact_id, version, board, anchor, author_email, author_kind, body, parent_id, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)')
-    .run(id, c.artifactId, version, board ?? null, anchor ? JSON.stringify(anchor) : null, c.email, c.kind, body, c.parentId ?? null, now())
+  const atVersion = c.parentId && c.kind === 'model' && Number.isInteger(c.atVersion) ? c.atVersion! : null
+  db.prepare('INSERT INTO comments (id, artifact_id, version, board, anchor, author_email, author_kind, body, parent_id, created_at, size, at_version) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)')
+    .run(id, c.artifactId, version, board ?? null, anchor ? JSON.stringify(anchor) : null, c.email, c.kind, body, c.parentId ?? null, now(), size, atVersion)
   if (attachmentIds.length) {
     const claim = db.prepare('UPDATE comment_attachments SET comment_id = ? WHERE id = ? AND artifact_id = ? AND comment_id IS NULL')
     for (const a of attachmentIds) {

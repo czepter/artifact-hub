@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { PanelRightClose } from '@lucide/vue'
 import type { Comment } from '~/types'
+import { contextChip } from '#shared/viewport'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
 import { Checkbox } from '@/components/ui/checkbox'
@@ -14,6 +15,8 @@ const props = defineProps<{
   roots: Comment[]
   repliesOf: (id: string) => Comment[]
   selectedId: string | null
+  /** The thread whose pin or row the pointer is on. */
+  hoverId?: string | null
   located: Record<string, boolean>
   version: number
   reviewing: boolean
@@ -31,7 +34,7 @@ const props = defineProps<{
 }>()
 const showResolved = defineModel<boolean>('showResolved', { required: true })
 const scope = defineModel<'all' | 'board'>('scope', { required: true })
-const emit = defineEmits<{ select: [id: string], hide: [], comment: [body: string], reply: [body: string], resolve: [], saveEmail: [email: string] }>()
+const emit = defineEmits<{ select: [id: string], hover: [id: string | null], hide: [], comment: [body: string], reply: [body: string], resolve: [], saveEmail: [email: string], context: [comment: Comment] }>()
 
 const nameOf = (path: string | null | undefined) => (path ? props.boardTitles[path] ?? '' : '')
 const activeName = computed(() => nameOf(props.activeBoard))
@@ -41,6 +44,8 @@ const list = computed(() => (props.scoped && scope.value === 'board' ? onBoard.v
 const openCount = computed(() => props.roots.filter(r => !r.resolved).length)
 const numberOf = (c: Comment) => props.roots.indexOf(c) + 1
 const who = (c: Comment) => (c.author_kind === 'model' ? 'Claude' : c.author_email)
+/** "Mobile 390 · v4": the size and version the comment was written at. Older comments have none. */
+const chipOf = (c: Comment) => contextChip(c.size, c.version)
 
 const selected = computed(() => props.roots.find(c => c.id === props.selectedId) ?? null)
 /** The composer replies to the selected thread, else starts a thread on the active board. */
@@ -53,12 +58,28 @@ const target = computed(() => {
 
 const body = ref('')
 const email = ref('')
+const failed = ref(false)
 function send() {
   const text = body.value.trim()
   if (!text || props.busy) return
-  emit(target.value.reply ? 'reply' : 'comment', text)
-  body.value = ''
+  failed.value = false
+  if (target.value.reply) emit('reply', text)
+  else emit('comment', text)
 }
+// The text stays in the field until the server has it; a failed send keeps it and offers a retry.
+watch(() => props.busy, (now, was) => {
+  if (!was || now) return
+  if (props.error) failed.value = true
+  else { body.value = ''; failed.value = false }
+})
+const mac = import.meta.client && /Mac|iPhone|iPad/.test(navigator.platform)
+
+// A selected thread (clicked in the list or on its pin) scrolls into view in the panel.
+const rootEl = ref<HTMLElement>()
+watch(() => props.selectedId, (id) => {
+  if (!id) return
+  nextTick(() => rootEl.value?.querySelector<HTMLElement>(`[data-thread="${CSS.escape(id)}"]`)?.scrollIntoView({ block: 'nearest', behavior: 'smooth' }))
+})
 const emptyText = computed(() => {
   if (props.scoped && scope.value === 'board' && shown.value.length) return activeName.value ? `No ${showResolved.value ? '' : 'open '}threads on ${activeName.value}.` : 'Select a board to see its threads.'
   if (!props.canComment && !props.needsEmail) return 'No comments yet.'
@@ -67,7 +88,7 @@ const emptyText = computed(() => {
 </script>
 
 <template>
-  <div class="panel">
+  <div ref="rootEl" class="panel">
     <header class="head">
       <h2 class="text-sm font-semibold">{{ reviewing ? 'Review' : 'Comments' }}</h2>
       <Badge variant="secondary" class="tabular-nums">{{ openCount }} open</Badge>
@@ -88,28 +109,33 @@ const emptyText = computed(() => {
 
     <label class="flex items-center gap-2 px-1 pb-1 text-sm text-muted-foreground"><Checkbox v-model="showResolved" /> Show resolved</label>
     <p v-if="!list.length" class="muted empty">{{ emptyText }}</p>
-    <Button
-      v-for="c in list"
-      :key="c.id"
-      variant="ghost"
-      class="item h-auto whitespace-normal"
-      :class="{ selected: selectedId === c.id, resolved: c.resolved, detached: !!c.anchor && located[c.id] === false }"
-      :aria-pressed="selectedId === c.id"
-      @click="emit('select', c.id)"
+    <div
+      v-for="c in list" :key="c.id" class="row" :class="{ linked: hoverId === c.id }" :data-thread="c.id"
+      @pointerenter="emit('hover', c.id)" @pointerleave="emit('hover', null)" @focusin="emit('hover', c.id)" @focusout="emit('hover', null)"
     >
-      <span class="num">{{ numberOf(c) }}</span>
-      <span class="txt">
-        <span class="line1"><strong>{{ who(c) }}</strong> <span class="muted">{{ ago(c.created_at) }}</span></span>
-        <span v-if="nameOf(c.board)" class="ctx">{{ nameOf(c.board) }}</span>
-        <span class="snip">{{ c.body || (c.attachments?.length ? '📎 ' + c.attachments.map(a => a.name).join(', ') : '') }}</span>
-        <span v-if="repliesOf(c.id).length || c.resolved || (c.anchor && located[c.id] === false) || c.version !== version" class="flex flex-wrap items-center gap-1.5 text-xs text-muted-foreground">
-          <span v-if="repliesOf(c.id).length">{{ repliesOf(c.id).length }} {{ repliesOf(c.id).length === 1 ? 'reply' : 'replies' }}</span>
-          <Badge v-if="c.resolved" variant="secondary">resolved</Badge>
-          <Badge v-if="c.anchor && located[c.id] === false" variant="destructive">detached</Badge>
-          <Badge v-if="c.version !== version" variant="outline">v{{ c.version }}</Badge>
+      <Button
+        variant="ghost"
+        class="item h-auto whitespace-normal"
+        :class="{ selected: selectedId === c.id, resolved: c.resolved, detached: !!c.anchor && located[c.id] === false }"
+        :aria-pressed="selectedId === c.id"
+        @click="emit('select', c.id)"
+      >
+        <span class="num">{{ numberOf(c) }}</span>
+        <span class="txt">
+          <span class="line1"><strong>{{ who(c) }}</strong> <span class="muted">{{ ago(c.created_at) }}</span></span>
+          <span v-if="nameOf(c.board)" class="ctx">{{ nameOf(c.board) }}</span>
+          <span class="snip">{{ c.body || (c.attachments?.length ? '📎 ' + c.attachments.map(a => a.name).join(', ') : '') }}</span>
+          <span v-if="repliesOf(c.id).length || c.resolved || (c.anchor && located[c.id] === false) || (c.version !== version && !chipOf(c))" class="flex flex-wrap items-center gap-1.5 text-xs text-muted-foreground">
+            <span v-if="repliesOf(c.id).length">{{ repliesOf(c.id).length }} {{ repliesOf(c.id).length === 1 ? 'reply' : 'replies' }}</span>
+            <Badge v-if="c.resolved" variant="secondary">resolved</Badge>
+            <Badge v-if="c.anchor && located[c.id] === false" variant="destructive">detached</Badge>
+            <Badge v-if="c.version !== version && !chipOf(c)" variant="outline">v{{ c.version }}</Badge>
+          </span>
         </span>
-      </span>
-    </Button>
+      </Button>
+      <!-- A sibling of the thread button (a button cannot sit inside one): puts the view back at the size and version of the comment. -->
+      <Button v-if="chipOf(c)" variant="outline" size="xs" class="chip" :title="`Show the page as it was when this was written`" @click="emit('context', c)">{{ chipOf(c) }}</Button>
+    </div>
 
     <div v-if="composer" class="composer">
       <form v-if="needsEmail" class="grid gap-2" @submit.prevent="emit('saveEmail', email)">
@@ -123,12 +149,13 @@ const emptyText = computed(() => {
           v-model="body" class="min-h-16 resize-y" rows="2" :placeholder="target.placeholder" :aria-label="target.label"
           @keydown.meta.enter.prevent="send" @keydown.ctrl.enter.prevent="send"
         />
+        <p class="keys" data-keys><kbd>{{ mac ? '⌘' : 'Ctrl' }}</kbd> <kbd>Enter</kbd> sends</p>
         <div class="flex flex-wrap justify-end gap-2">
           <Button v-if="selected" size="sm" variant="ghost" @click="emit('resolve')">{{ selected.resolved ? 'Reopen' : 'Resolve' }}</Button>
-          <Button size="sm" :disabled="!body.trim() || busy" @click="send">{{ target.reply ? 'Reply' : 'Comment' }}</Button>
+          <Button size="sm" :disabled="!body.trim() || busy" @click="send">{{ failed ? 'Retry' : target.reply ? 'Reply' : 'Comment' }}</Button>
         </div>
       </template>
-      <p v-if="error" class="text-xs text-destructive" role="alert">{{ error }}</p>
+      <p v-if="error" class="text-xs text-destructive" role="alert">{{ failed ? `${error.replace(/[.!\s]+$/, '')}. Your text is still here.` : error }}</p>
     </div>
   </div>
 </template>
@@ -137,6 +164,11 @@ const emptyText = computed(() => {
 .panel { flex: 1 0 auto; display: flex; flex-direction: column; gap: 6px; }
 .head { display: flex; align-items: center; gap: 8px; padding: 0 2px 4px; }
 .empty { margin: 8px 4px; }
+.row { display: grid; gap: 2px; border-radius: 10px; }
+.row.linked .item:not(.selected) { background: var(--hover); }
+.keys { margin: 0; font-size: 12px; color: var(--muted-foreground); }
+.keys kbd { font: inherit; border: 1px solid var(--line); border-radius: 4px; padding: 0 4px; background: var(--panel); }
+.chip { justify-self: start; margin: 0 0 4px 40px; border-radius: 999px; }
 .item { display: flex; justify-content: flex-start; gap: 10px; align-items: flex-start; text-align: left; border: 1px solid transparent; background: transparent; border-radius: 10px; padding: 8px; cursor: pointer; width: 100%; }
 .item:hover { background: var(--hover); }
 .item.selected { border-color: var(--brand); background: var(--bg); }

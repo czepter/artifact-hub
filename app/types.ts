@@ -12,6 +12,8 @@ export interface Comment {
   id: string
   artifact_id: string
   version: number
+  /** Screen-size preset the comment was written at; null on comments from before sizes were stored. */
+  size?: 'desktop' | 'laptop' | 'tablet' | 'mobile' | null
   board: string | null
   anchor: Anchor | null
   author_email: string
@@ -21,11 +23,13 @@ export interface Comment {
   resolved: number
   attachments: Attachment[]
   created_at: string
+  /** Replies by Claude: the live version when it answered ("Changed in vN" card). */
+  at_version?: number | null
 }
 
 export interface ViewData {
   artifact: { id: string, title: string, version: number, live: number, updatedAt: string, workspaceId: string, kind?: 'artifact' | 'shared', archived?: boolean }
-  versions: { version: number, label: string | null, created_at: string }[]
+  versions: { version: number, label: string | null, created_at: string, restored_from?: number | null }[]
   role: 'owner' | 'comment' | 'view'
   email: string | null
   canvas: { boards?: Record<string, unknown>, order?: string[], notes?: Record<string, unknown>, title?: string } | null

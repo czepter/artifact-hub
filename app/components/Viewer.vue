@@ -6,7 +6,7 @@ import { Badge } from '@/components/ui/badge'
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card'
 import { AlertDialog, AlertDialogAction, AlertDialogCancel, AlertDialogContent, AlertDialogDescription, AlertDialogFooter, AlertDialogHeader, AlertDialogTitle } from '@/components/ui/alert-dialog'
 import { Popover, PopoverAnchor, PopoverContent, PopoverTrigger } from '@/components/ui/popover'
-import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select'
+import { Select, SelectContent, SelectItem, SelectSeparator, SelectTrigger, SelectValue } from '@/components/ui/select'
 import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip'
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuLabel, DropdownMenuSeparator, DropdownMenuTrigger } from '@/components/ui/dropdown-menu'
 import type { Anchor, Comment, ViewData, EditSel, PageMenu } from '~/types'
@@ -18,6 +18,7 @@ import { TOOL_KEYS, TOOL_LABELS, TOOL_ORDER, type Tool } from '~/utils/canvasToo
 import type { PaletteCommand } from '~/components/CanvasCommandPalette.vue'
 import type { ViewerMode } from '~/components/ReviewModeSwitch.vue'
 import type { PageAction } from '~/components/PageContextMenu.vue'
+import { DEFAULT_SIZE, contextChip, frameLabel, isSizeKey, narrowNote, presetForDigit, type SizeKey } from '#shared/viewport'
 
 const props = defineProps<{ refId: string }>()
 
@@ -33,6 +34,8 @@ interface CanvasApi {
   editCmd: (board: string, msg: Record<string, unknown>) => void
   reloadBoard: (path: string) => void
   firstBoard: string | null
+  frameInfo: { path: string, w: number, h: number, k: number, narrow: boolean } | null
+  retryBoard: (path: string) => void
   selectedBoardPath: string | null
   focusBoard: string | null
   enterFocus: (path: string, mode?: 'fit' | 'play') => void
@@ -49,7 +52,8 @@ interface CanvasApi {
 const data = ref<ViewData | null>(null)
 const error = ref<{ status: number, message: string } | null>(null)
 const pinnedVersion = ref<number | null>(null)
-const versionKey = computed<string>({ get: () => (pinnedVersion.value ? String(pinnedVersion.value) : 'live'), set: (v) => { pinnedVersion.value = v === 'live' ? null : Number(v) } })
+const COMPARE = '__compare'
+const versionKey = computed<string>({ get: () => (pinnedVersion.value ? String(pinnedVersion.value) : 'live'), set: (v) => { if (v === COMPARE) startCompare(); else pinnedVersion.value = v === 'live' ? null : Number(v) } })
 const commentMode = ref(false)
 const draft = ref<{ board: string, anchor: Anchor } | null>(null)
 const selectedId = ref<string | null>(null)
@@ -517,9 +521,11 @@ const selected = computed(() => roots.value.find(c => c.id === selectedId.value)
 // ---- modes: View, Edit, Review ------------------------------------------------------------------
 // Review is comment mode with the comments panel open; leaving it puts the panel back the way it was.
 const mode = computed<ViewerMode>(() => (editMode.value ? 'edit' : commentMode.value ? 'review' : 'view'))
+// Whoever can open the page can look at Review (outlines, existing threads); writing needs canReview.
 const canReview = computed(() => canComment.value || needsEmail.value)
+const canInspect = computed(() => !!data.value)
 const editBlocked = computed(() => !isLive.value || presenting.value)
-function modeAllowed(m: ViewerMode) { return m === 'view' || (m === 'edit' ? isOwner.value && !editBlocked.value : canReview.value) }
+function modeAllowed(m: ViewerMode) { return m === 'view' || (m === 'edit' ? isOwner.value && !editBlocked.value : canInspect.value) }
 let panelBeforeReview: boolean | null = null
 watch(commentMode, (on) => {
   if (on) { panelBeforeReview = sidebarOpen.value; sidebarOpen.value = true }
@@ -547,6 +553,76 @@ const reviewBoard = computed(() => {
   const p = c?.focusBoard ?? draft.value?.board ?? lastBoard.value
   return p && p in boardTitles.value ? p : c?.firstBoard ?? null
 })
+// ---- screen size: per board, kept while switching between boards ----------------------------------
+const sizeByBoard = reactive<Record<string, SizeKey>>({})
+const sizeBoard = computed(() => reviewBoard.value ?? 'index.html')
+const currentSize = computed<SizeKey>(() => sizeByBoard[sizeBoard.value] ?? DEFAULT_SIZE)
+/** The size switch works on a board shown in View or Review; not while editing or presenting. */
+const sizeEnabled = computed(() => !editMode.value && !presenting.value)
+const sizeStorageKey = computed(() => (data.value ? `hub_sizes_${data.value.artifact.id}` : ''))
+watch(sizeStorageKey, (key) => {
+  if (!key) return
+  try {
+    const saved = JSON.parse(localStorage.getItem(key) ?? '{}') as Record<string, unknown>
+    for (const [p, v] of Object.entries(saved)) if (isSizeKey(v) && !(p in sizeByBoard)) sizeByBoard[p] = v
+  } catch {}
+}, { immediate: true })
+watch(sizeByBoard, () => { if (sizeStorageKey.value) try { localStorage.setItem(sizeStorageKey.value, JSON.stringify(sizeByBoard)) } catch {} }, { deep: true })
+function setSize(key: SizeKey) {
+  if (!sizeEnabled.value) return
+  // On a wall of boards a size has nothing to apply to until a board is open: open the one in use.
+  if (key !== DEFAULT_SIZE && hasBoards.value && !canvasRef.value?.focusBoard) canvasRef.value?.enterFocus(sizeBoard.value)
+  sizeByBoard[sizeBoard.value] = key
+}
+/** "390 × 844 · 70 %" and, for a board narrower than the preset, the note saying so. */
+const sizeLabel = computed(() => {
+  const f = canvasRef.value?.frameInfo
+  return f ? frameLabel(f, f.k) : ''
+})
+const sizeNote = computed(() => {
+  const f = canvasRef.value?.frameInfo
+  return f?.narrow ? narrowNote(f.w) : ''
+})
+const sizeHint = computed(() => (hasBoards.value && !canvasRef.value?.focusBoard && currentSize.value !== DEFAULT_SIZE ? 'Open the board to see it at this size' : ''))
+
+// ---- version compare: the earlier version next to the chosen one -----------------------------------
+const compare = ref<{ from: number, to: number } | null>(null)
+const compareNotice = ref('')
+/** The question is open while `makeLiveAsk` is set; the version stays for the answer, which arrives as the dialog closes. */
+const makeLiveAsk = ref<number | null>(null)
+const makeLiveVersion = ref(0)
+/** The version before the one on screen, for "Compare with previous". */
+const previousVersion = computed(() => {
+  const at = data.value?.artifact.version ?? 0
+  return Math.max(0, ...(data.value?.versions ?? []).map(v => v.version).filter(v => v < at)) || null
+})
+function startCompare(to?: number, from?: number) {
+  const d = data.value
+  if (!d) return
+  const target = to ?? d.artifact.version
+  const before = from ?? Math.max(0, ...d.versions.map(v => v.version).filter(v => v < target))
+  if (!before) return
+  closePopover()
+  compareNotice.value = ''
+  compare.value = { from: before, to: target }
+}
+function comparePair(to: number) {
+  const before = Math.max(0, ...(data.value?.versions ?? []).map(v => v.version).filter(v => v < to))
+  if (before) compare.value = { from: before, to }
+  compareNotice.value = ''
+}
+async function makeLive() {
+  const v = makeLiveVersion.value
+  const d = data.value
+  if (!v || !d) return
+  try {
+    const r = await $fetch<{ version: number }>(`/api/artifacts/${d.artifact.id}/make-live`, { method: 'POST', body: { version: v, baseVersion: d.artifact.live } })
+    compareNotice.value = `v${v} is live as v${r.version}`
+    void invalidate('artifacts', 'dashboard')
+    await load()
+  } catch (e: any) { compareNotice.value = errText(e, 'Could not make this version live') }
+}
+
 /** Open threads per board, for the count next to each board title on the canvas. */
 const openByBoard = computed(() => {
   const m: Record<string, number> = {}
@@ -561,12 +637,26 @@ async function commentOnBoard(body: string) {
   formError.value = ''
   try {
     const board = reviewBoard.value
-    await post('comments', { body, ...(board ? { board } : {}), version: data.value!.artifact.version })
+    await post('comments', { body, ...(board ? { board } : {}), version: data.value!.artifact.version, size: sizeByBoard[board ?? 'index.html'] ?? DEFAULT_SIZE })
     await load()
   } catch (e: any) { formError.value = e?.statusMessage ?? 'Could not post' } finally { busy.value = false }
 }
 
+// Without write access Review still outlines elements; a click says who to ask instead of opening a composer.
+const noAccess = ref(false)
+let noAccessTimer: ReturnType<typeof setTimeout> | undefined
+function showNoAccess() {
+  noAccess.value = true
+  clearTimeout(noAccessTimer)
+  noAccessTimer = setTimeout(() => (noAccess.value = false), 4000)
+}
+onBeforeUnmount(() => clearTimeout(noAccessTimer))
+
+/** The thread under the pointer, in the panel or on a pin: both light up together. */
+const hoverId = ref<string | null>(null)
+
 function onTarget(t: { board: string, anchor: Anchor }) {
+  if (!canReview.value) return showNoAccess()
   draft.value = t
   lastBoard.value = t.board
   selectedId.value = null
@@ -585,7 +675,7 @@ async function submitDraft(body: string, attachmentIds: string[] = []) {
   busy.value = true
   formError.value = ''
   try {
-    await post('comments', { body, attachmentIds, board: draft.value.board, anchor: draft.value.anchor, version: data.value!.artifact.version })
+    await post('comments', { body, attachmentIds, board: draft.value.board, anchor: draft.value.anchor, version: data.value!.artifact.version, size: sizeByBoard[draft.value.board] ?? DEFAULT_SIZE })
     draft.value = null
     await load()
   } catch (e: any) { formError.value = e?.statusMessage ?? 'Could not post' } finally { busy.value = false }
@@ -732,6 +822,8 @@ function onEscape() {
 }
 function onDocKey(e: KeyboardEvent) {
   if ((e.target as HTMLElement)?.closest?.('[role="menu"]')) return // an open menu owns the keyboard
+  if (e.ctrlKey && !e.metaKey && !e.altKey && !e.shiftKey && onSizeKey(e.key) && !(e.target as HTMLElement)?.closest('input, textarea, select, [contenteditable]')) e.preventDefault()
+  if (compare.value) return // the compare view owns Esc and the arrows; nothing behind it reacts
   if (e.key === 'Escape' && commentMode.value && !(e.target as HTMLElement)?.closest('input, textarea, select, [contenteditable]')) onEscape()
   if (e.key === 'Escape') { closeMenu(); if (renaming.value) renaming.value = false; endPresent() }
   if (editMode.value && (e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'z' && !(e.target as HTMLElement)?.closest('input, textarea, select, [contenteditable]')) { e.preventDefault(); void undo() }
@@ -745,6 +837,23 @@ function onDocKey(e: KeyboardEvent) {
     }
   }
   if (editMode.value && sel.value && (e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'd' && !(e.target as HTMLElement)?.closest('input, textarea, select, [contenteditable]')) { e.preventDefault(); panelCmd({ cmd: 'duplicate' }) }
+}
+
+/** Ctrl+1..4 picks a screen size. True when the key was one of them and the switch is in use. */
+function onSizeKey(digit: string) {
+  const p = presetForDigit(digit)
+  if (!p || !sizeEnabled.value || !data.value) return false
+  setSize(p.key)
+  return true
+}
+
+/** A thread's chip ("Mobile 390 · v4"): put the viewer back the way the comment was written. */
+function applyContext(c: Comment) {
+  if (c.board) lastBoard.value = c.board
+  if (c.size) sizeByBoard[c.board ?? 'index.html'] = c.size
+  if (c.size && c.size !== DEFAULT_SIZE && c.board && hasBoards.value) canvasRef.value?.enterFocus(c.board)
+  if (c.version === data.value?.artifact.live) pinnedVersion.value = null
+  else if (data.value?.versions.some(v => v.version === c.version)) pinnedVersion.value = c.version
 }
 
 function startRename() {
@@ -932,13 +1041,21 @@ useHead(() => ({ title: data.value ? `${data.value.artifact.title} · Artifact H
           <SelectContent>
             <SelectItem value="live">Live (v{{ data.artifact.live }})</SelectItem>
             <SelectItem v-for="v in data.versions" :key="v.version" :value="String(v.version)">v{{ v.version }}{{ v.label ? ` · ${v.label}` : '' }}</SelectItem>
+            <SelectSeparator />
+            <SelectItem :value="COMPARE" :disabled="!previousVersion" data-compare-item>Compare with previous<span v-if="!previousVersion" class="ml-2 text-xs text-muted-foreground">No earlier version</span></SelectItem>
           </SelectContent>
         </Select>
         <span v-if="!isLive" class="hide-sm text-xs text-muted-foreground">Viewing an older version</span>
       </div>
       <div class="pill">
+        <template v-if="sizeEnabled">
+          <SizeSwitch :model-value="currentSize" @update:model-value="setSize" />
+          <span v-if="sizeLabel" class="hide-sm whitespace-nowrap px-2 tabular-nums text-xs text-muted-foreground" data-size-label>{{ sizeLabel }}</span>
+          <span v-if="sizeNote" class="hide-sm whitespace-nowrap pr-2 text-xs text-muted-foreground" role="status" data-size-note>{{ sizeNote }}</span>
+          <span v-else-if="sizeHint" class="hide-sm whitespace-nowrap px-2 text-xs text-muted-foreground" role="status">{{ sizeHint }}</span>
+        </template>
         <ReviewModeSwitch
-          :mode="mode" :can-edit="isOwner" :edit-disabled="editBlocked" :can-review="canReview"
+          :mode="mode" :can-edit="isOwner" :edit-disabled="editBlocked" :can-review="canInspect"
           :edit-title="isLive ? 'Edit this board visually' : 'Switch to the live version to edit'" @update:mode="setMode"
         />
         <IconBtn label="Present" :disabled="editMode" @click="present"><Play /></IconBtn>
@@ -975,6 +1092,7 @@ useHead(() => ({ title: data.value ? `${data.value.artifact.title} · Artifact H
     </header>
 
     <main ref="stageRef" class="stage">
+      <div class="stage-body" :inert="!!compare" :aria-hidden="compare ? 'true' : undefined">
       <Canvas
         ref="canvasRef"
         :data="data"
@@ -986,12 +1104,15 @@ useHead(() => ({ title: data.value ? `${data.value.artifact.title} · Artifact H
         :tool-lock="toolLock"
         :presenting="presenting"
         :drag-mode="dragMode"
+        :sizes="sizeByBoard"
         :selected-id="selectedId"
+        :hover-id="hoverId"
         :draft="draft"
         :rpc="rpc"
         :hello="hello"
         @target="onTarget"
         @select="select"
+        @hover="(id: string | null) => (hoverId = id)"
         @deselect="deselect"
         @escape="onEscape"
         @focus-change="onFocusChange"
@@ -1015,14 +1136,15 @@ useHead(() => ({ title: data.value ? `${data.value.artifact.title} · Artifact H
         @transfer-board="openTransfer"
         @page-menu="onPageMenu"
         @comment-at="commentAt"
+        @size-key="onSizeKey"
         @pins-changed="(s) => Object.assign(located, s)"
       />
       <CanvasToolbar v-if="editMode && hasBoards && !canvasRef?.focusBoard && !presenting" v-model:tool="tool" :tool-lock="toolLock" @tool-lock="(l) => (toolLock = l)" />
       <Button v-if="presenting && !data.canvas?.boards" class="exit-present" variant="secondary" size="icon-sm" aria-label="Exit presentation (Esc)" title="Exit (Esc)" @click="endPresent"><X /></Button>
-      <div v-if="commentMode && !draft && !presenting" class="hint" role="status">Click anything on the page to comment on it</div>
+      <div v-if="commentMode && !draft && !presenting && !compare" class="hint" :class="{ denied: noAccess }" role="status" data-hint>{{ noAccess ? 'Ask the owner for comment access' : canReview ? 'Click anything on the page to comment on it' : 'Read-only: you can look at comments, not add them' }}</div>
 
       <ThreadPopover
-        v-if="popoverOpen && !presenting && !editMode"
+        v-if="popoverOpen && !presenting && !editMode && !compare"
         :key="draft ? 'draft' : selectedId!"
         class="popover"
         :ref-id="refId"
@@ -1035,6 +1157,8 @@ useHead(() => ({ title: data.value ? `${data.value.artifact.title} · Artifact H
         :number="selected ? roots.indexOf(selected) + 1 : undefined"
         :version-note="selected && selected.version !== data.artifact.version ? `v${selected.version}` : ''"
         :detached="!!selected?.anchor && located[selected.id] === false"
+        :frame-base="data.frameBase"
+        :context="draft ? contextChip(sizeByBoard[draft.board] ?? DEFAULT_SIZE, data.artifact.version) ?? '' : ''"
         :can-comment="canComment"
         :needs-email="needsEmail"
         :busy="busy"
@@ -1043,7 +1167,16 @@ useHead(() => ({ title: data.value ? `${data.value.artifact.title} · Artifact H
         @reply="reply"
         @resolve="toggleResolve"
         @save-email="saveEmail"
+        @context="applyContext"
+        @compare="(from: number, to: number) => startCompare(to, from)"
         @close="closePopover"
+      />
+      </div>
+      <CompareView
+        v-if="compare"
+        :ref-id="refId" :data="data" :board="reviewBoard ?? 'index.html'" :from="compare.from" :to="compare.to" :size="currentSize"
+        :can-write="isOwner" :notice="compareNotice"
+        @close="compare = null" @pair="comparePair" @make-live="(v: number) => { makeLiveVersion = v; makeLiveAsk = v }"
       />
     </main>
 
@@ -1100,6 +1233,7 @@ useHead(() => ({ title: data.value ? `${data.value.artifact.title} · Artifact H
         :roots="roots"
         :replies-of="repliesOf"
         :selected-id="selectedId"
+        :hover-id="hoverId"
         :located="located"
         :version="data.artifact.version"
         :reviewing="mode === 'review'"
@@ -1112,11 +1246,13 @@ useHead(() => ({ title: data.value ? `${data.value.artifact.title} · Artifact H
         :busy="busy"
         :error="draft ? '' : formError"
         @select="select"
+        @hover="(id: string | null) => (hoverId = id)"
         @hide="sidebarOpen = false"
         @comment="commentOnBoard"
         @reply="reply"
         @resolve="toggleResolve"
         @save-email="saveEmail"
+        @context="applyContext"
       />
     </aside>
   </div>
@@ -1137,6 +1273,19 @@ useHead(() => ({ title: data.value ? `${data.value.artifact.title} · Artifact H
       <AlertDialogFooter>
         <AlertDialogCancel>Keep it</AlertDialogCancel>
         <AlertDialogAction class="bg-destructive text-white hover:bg-destructive/90" @click="remove">Delete artifact</AlertDialogAction>
+      </AlertDialogFooter>
+    </AlertDialogContent>
+  </AlertDialog>
+
+  <AlertDialog :open="makeLiveAsk !== null" @update:open="(o: boolean) => { if (!o) makeLiveAsk = null }">
+    <AlertDialogContent>
+      <AlertDialogHeader>
+        <AlertDialogTitle>Make v{{ makeLiveVersion }} live?</AlertDialogTitle>
+        <AlertDialogDescription>Everyone with a link will see it. It is published as a new version, so nothing is lost: every version stays in the version menu.</AlertDialogDescription>
+      </AlertDialogHeader>
+      <AlertDialogFooter>
+        <AlertDialogCancel>Not now</AlertDialogCancel>
+        <AlertDialogAction @click="makeLive">Make v{{ makeLiveVersion }} live</AlertDialogAction>
       </AlertDialogFooter>
     </AlertDialogContent>
   </AlertDialog>
@@ -1169,6 +1318,7 @@ useHead(() => ({ title: data.value ? `${data.value.artifact.title} · Artifact H
 .bar > .pill:last-child { margin-left: auto; }
 .pill { pointer-events: auto; display: flex; align-items: center; gap: 4px; padding: 4px 6px; min-width: 0; background: var(--panel); border: 1px solid var(--line); border-radius: 14px; box-shadow: 0 4px 18px rgb(0 0 0 / .14); }
 .stage { grid-column: 1; grid-row: 1; position: relative; min-width: 0; min-height: 0; overflow: hidden; }
+.stage-body { position: absolute; inset: 0; }
 .ghost { position: fixed; z-index: 1000; pointer-events: none; padding: 6px 12px; border-radius: 8px; background: var(--primary); color: var(--primary-foreground); font: 600 12px/1 system-ui, sans-serif; box-shadow: 0 6px 20px rgb(0 0 0 / .25); }
 .exit-present { position: absolute; top: 12px; right: 12px; z-index: 20; opacity: .6; transition: opacity .2s; }
 .exit-present:hover, .exit-present:focus-visible { opacity: 1; }

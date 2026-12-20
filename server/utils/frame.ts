@@ -22,6 +22,9 @@ import {
  *                  hub:pick {req, x, y}         which element is at this point of the frame (for the host's own right-click menu)
  *   frame -> host  hub:ready | hub:layout | hub:target {anchor} | hub:located {items:[{id, rect|null}]} | hub:navigate {href, transition?} | hub:back | hub:tweaks-ready {defs, values}
  *                  hub:context-menu {x, y, anchor, text} (right-click: the host shows the menu) | hub:picked {req, anchor}
+ *                  hub:size-key {digit} (Ctrl+1..4 pressed inside the page: the host picks a screen size)
+ *   host -> frame  hub:compare {enabled}   version compare: scrolling is reported (hub:scroll {x,y}) and ArrowLeft/ArrowRight/Escape go to the host (hub:key)
+ *                  hub:scroll-to {x,y}     scroll to this position without reporting it back
  * Unlike Open Design's own bridge (which only targets elements the agent tagged with data-od-id),
  * this one anchors to any element via a stable CSS path plus a text fingerprint.
  */
@@ -58,19 +61,29 @@ const BRIDGE = String.raw`<script data-hub-bridge>(function(){
     }
     return el;
   }
+  var tip = null;
   function ensureBox(){
     if (box) return box;
     box = document.createElement('div');
     box.setAttribute('data-hub-overlay', '');
-    box.style.cssText = 'position:fixed;pointer-events:none;z-index:2147483647;border:2px solid #d97757;background:rgba(217,119,87,.12);border-radius:3px;display:none;transition:all .05s';
+    box.style.cssText = 'position:fixed;pointer-events:none;z-index:2147483647;box-sizing:border-box;border:2px solid #0d6fd6;background:rgba(13,111,214,.10);border-radius:3px;display:none;transition:all .05s';
+    tip = document.createElement('div');
+    tip.setAttribute('data-hub-overlay', '');
+    tip.style.cssText = 'position:fixed;pointer-events:none;z-index:2147483647;display:none;background:#0d6fd6;color:#fff;font:600 11px/1.5 system-ui,sans-serif;padding:0 6px;border-radius:3px;white-space:nowrap;max-width:60vw;overflow:hidden;text-overflow:ellipsis';
     document.documentElement.appendChild(box);
+    document.documentElement.appendChild(tip);
     return box;
   }
+  // The outline names the element and its size, like "h1 · 260 × 26", above the box (inside it when the box touches the top edge).
   function drawHover(el){
     var b = ensureBox();
-    if (!el) { b.style.display = 'none'; return; }
+    if (!el) { b.style.display = 'none'; tip.style.display = 'none'; return; }
     var r = el.getBoundingClientRect();
-    b.style.cssText += ';display:block;left:' + r.left + 'px;top:' + r.top + 'px;width:' + r.width + 'px;height:' + r.height + 'px';
+    b.style.display = 'block'; b.style.left = r.left + 'px'; b.style.top = r.top + 'px'; b.style.width = r.width + 'px'; b.style.height = r.height + 'px';
+    tip.textContent = el.tagName.toLowerCase() + ' \u00b7 ' + Math.round(r.width) + ' \u00d7 ' + Math.round(r.height);
+    tip.style.display = 'block';
+    tip.style.left = Math.max(0, r.left) + 'px';
+    tip.style.top = (r.top >= 20 ? r.top - 20 : r.top + 2) + 'px';
   }
   function targetEl(ev){ var el = ev.target; return el && el.nodeType === 1 && !el.hasAttribute('data-hub-overlay') ? el : null; }
   function anchorOf(el, x, y){
@@ -103,6 +116,8 @@ const BRIDGE = String.raw`<script data-hub-bridge>(function(){
   window.addEventListener('message', function(ev){
     var d = ev.data; if (!d || typeof d.type !== 'string' || ev.source !== window.parent) return;
     if (d.type === 'hub:nav-keys') navKeys = !!d.enabled;
+    if (d.type === 'hub:compare') comparing = !!d.enabled;
+    if (d.type === 'hub:scroll-to') { applied = { x: +d.x || 0, y: +d.y || 0 }; window.scrollTo(applied.x, applied.y); }
     if (d.type === 'hub:comment-mode') { enabled = !!d.enabled; document.documentElement.toggleAttribute('data-hub-comment-mode', enabled); if (!enabled) drawHover(null); }
     if (d.type === 'hub:pick') {
       var at = document.elementFromPoint(d.x, d.y) || document.body;
@@ -114,6 +129,24 @@ const BRIDGE = String.raw`<script data-hub-bridge>(function(){
       post({ type: 'hub:located', items: out });
     }
   });
+  // Ctrl+1..4 pick a screen size in the viewer; pressed with the focus inside the page they would otherwise be lost.
+  document.addEventListener('keydown', function(ev){
+    if (!ev.ctrlKey || ev.metaKey || ev.altKey || ev.shiftKey || !/^[1-4]$/.test(ev.key)) return;
+    var t = ev.target; if (t && (t.isContentEditable || /^(INPUT|TEXTAREA|SELECT)$/.test(t.tagName))) return;
+    ev.preventDefault(); post({ type: 'hub:size-key', digit: ev.key });
+  }, true);
+  // Version compare: two pages side by side scroll together. A page reports where it is scrolled to; the host tells the other one.
+  var comparing = false, applied = null;
+  window.addEventListener('scroll', function(){
+    if (!comparing) return;
+    if (applied && Math.abs(window.scrollX - applied.x) < 1 && Math.abs(window.scrollY - applied.y) < 1) return; // the echo of hub:scroll-to
+    applied = null; post({ type: 'hub:scroll', x: window.scrollX, y: window.scrollY });
+  }, { passive: true });
+  document.addEventListener('keydown', function(ev){
+    if (!comparing || ev.metaKey || ev.ctrlKey || ev.altKey || ['ArrowLeft', 'ArrowRight', 'Escape'].indexOf(ev.key) < 0) return;
+    var t = ev.target; if (t && (t.isContentEditable || /^(INPUT|TEXTAREA|SELECT)$/.test(t.tagName))) return;
+    ev.preventDefault(); post({ type: 'hub:key', key: ev.key });
+  }, true);
   // In focus/present mode the viewer owns the arrow keys; forward them from inside the page (not while typing).
   document.addEventListener('keydown', function(ev){
     if (enabled && ev.key === 'Escape') { post({ type: 'hub:escape' }); return; }
