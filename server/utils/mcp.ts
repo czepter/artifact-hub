@@ -391,11 +391,11 @@ export function buildMcpServer(origin: string, scopes: string[] = [], memberId: 
   }, ({ id, key }) => { requireArtifact(id); dataDelete(id, 'shared', key); return text({ ok: true }) })
 
   server.registerTool('share_link', {
-    description: 'Create a share link. role "comment" lets people comment with their e-mail; "view" is read-only. Links can be revoked in the UI.',
-    inputSchema: { id: z.string(), role: z.enum(['view', 'comment']).default('comment') },
-  }, ({ id, role }) => {
+    description: 'Create a share link. role "comment" lets people comment with their e-mail; "view" is read-only. Optional expires_in_days ends the link after that many days. Links can be revoked in the UI.',
+    inputSchema: { id: z.string(), role: z.enum(['view', 'comment']).default('comment'), expires_in_days: z.number().int().min(1).max(3650).optional() },
+  }, ({ id, role, expires_in_days }) => {
     if (!getArtifact(id)) throw new Error('Artifact not found')
-    const token = createShare(id, role)
+    const token = createShare(id, role, { createdBy: memberId, expiresInDays: expires_in_days })
     return text({ url: `${origin}/s/${token}`, role })
   })
 

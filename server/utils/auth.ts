@@ -1,6 +1,7 @@
 import { createHmac, createHash, timingSafeEqual } from 'node:crypto'
 import type { H3Event } from 'h3'
-import { getShare, requireArtifact } from './store'
+import { getShare, getShareAnyway, requireArtifact } from './store'
+import { memberById } from './betterAuth'
 import { authSecret } from './secret'
 import type { Member, MemberRole } from './betterAuth'
 
@@ -11,6 +12,10 @@ function safeEqual(a: string, b: string) {
 }
 
 const secret = () => authSecret()
+
+/** The display name of a member id, or null. */
+const memberName = (id: string | null | undefined) => (id ? memberById(id)?.name || null : null)
+export { memberName }
 
 /** Cookies are `secure` only when the request really came in over HTTPS, so plain-http LAN testing still works. */
 export function secureCookie(event: H3Event): boolean {
@@ -74,6 +79,9 @@ export function readIdentityEmail(event: H3Event): string | null {
 
 /** `ref` is a share token or, for a signed-in member, an artifact id. */
 export function resolveAccess(event: H3Event, ref: string): Access {
+  // A link that has run out says so (410), with who to ask, instead of looking like one that never existed.
+  const gone = getShareAnyway(ref)
+  if (gone && !getShare(ref)) throw createError({ statusCode: 410, statusMessage: 'This link has expired', data: { sharedBy: memberName(gone.created_by) } })
   const share = getShare(ref)
   if (share) {
     return { artifactId: share.artifact_id, role: share.role, email: readIdentityEmail(event), shareToken: share.token }

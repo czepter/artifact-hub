@@ -1,7 +1,8 @@
-import { resolveAccess, signFrameToken } from '../../utils/auth'
+import { memberName, resolveAccess, signFrameToken } from '../../utils/auth'
+import { approvalFor } from '../../utils/approvals'
 import { sharedRevOfArtifact } from '../../utils/sharedFiles'
 import { flowOf, type FlowEdge } from '../../../shared/protoFlow'
-import { listComments, listFiles, listVersions, readFile, requireArtifact } from '../../utils/store'
+import { getShare, listComments, listFiles, listVersions, readFile, requireArtifact } from '../../utils/store'
 
 export interface Board { x: number, y: number, w: number, h: number, title?: string, expand?: string, is_interactive?: boolean }
 
@@ -52,5 +53,8 @@ export default defineEventHandler((event) => {
     frameBase: `/f/${ref}@${version}/`,
     thumbBase: `/api/view/${access.shareToken ?? artifact.id}/thumb?v=${version}&path=`,
     comments: listComments(artifact.id),
+    // The answer given for the version on screen, and who shared the link (the board's "shared by Christian"); both null/waiting when there is none.
+    approval: approvalFor(artifact.id, version),
+    sharedBy: memberName(access.shareToken ? getShare(access.shareToken)?.created_by : artifact.created_by),
   }
 })

@@ -201,17 +201,27 @@ export function editFile(id: string, path: string, edits: TextEdit[], baseVersio
 
 // ---- shares -------------------------------------------------------------------------------
 
-export function createShare(artifactId: string, role: 'view' | 'comment') {
+export function createShare(artifactId: string, role: 'view' | 'comment', opts: { createdBy?: string | null, expiresInDays?: number } = {}) {
   requireArtifact(artifactId)
   const token = randomBytes(18).toString('base64url')
-  useDb().prepare('INSERT INTO shares (token, artifact_id, role, created_at) VALUES (?, ?, ?, ?)').run(token, artifactId, role, now())
+  const days = opts.expiresInDays && opts.expiresInDays > 0 ? Math.min(opts.expiresInDays, 3650) : 0
+  const expires = days ? new Date(Date.now() + days * 86_400_000).toISOString() : null
+  useDb().prepare('INSERT INTO shares (token, artifact_id, role, created_at, created_by, expires_at) VALUES (?, ?, ?, ?, ?, ?)').run(token, artifactId, role, now(), opts.createdBy ?? null, expires)
   try { logEvent('shared', `${requireArtifact(artifactId).title} (${role} link)`) } catch { /* ignore */ }
   return token
 }
 
+type ShareRow = { token: string, artifact_id: string, role: 'view' | 'comment', created_by: string | null, expires_at: string | null }
+
+/** A working share link: not revoked and not past its end. */
 export function getShare(token: string) {
-  return useDb().prepare('SELECT * FROM shares WHERE token = ? AND revoked = 0').get(token) as unknown as
-    { token: string, artifact_id: string, role: 'view' | 'comment' } | undefined
+  const s = getShareAnyway(token)
+  return s && !(s.expires_at && s.expires_at <= now()) ? s : undefined
+}
+
+/** A share link that exists and was not revoked, even when it has run out (to tell "expired" from "never existed"). */
+export function getShareAnyway(token: string) {
+  return useDb().prepare('SELECT * FROM shares WHERE token = ? AND revoked = 0').get(token) as unknown as ShareRow | undefined
 }
 
 export function listShares(artifactId: string) {
