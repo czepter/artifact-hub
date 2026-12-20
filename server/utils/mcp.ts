@@ -126,7 +126,7 @@ The owner can edit boards in the viewer (select, retype text, change styles, add
 ## Comments
 People comment on the page; threads anchor to a board + element (CSS path + text fingerprint).
 Comments can carry pasted images/files (the attachments field); fetch one with read_comment_attachment. Use read_comments to see open threads, wait_for_comments (long-poll, loop it) to react to new ones as they arrive, reply_comment to answer, resolve_comment when handled.
-Comments belong to the version they were made on; the viewer re-locates them on newer versions.
+Comments belong to the version they were made on; the viewer re-locates them on newer versions. A comment's \`size\` is the screen size the reviewer had selected (desktop, laptop 1440x900, tablet 820x1180 or mobile 390x844; empty on older comments): check the layout at that size before you answer.
 `
 
 const text = (value: unknown) => ({ content: [{ type: 'text' as const, text: typeof value === 'string' ? value : JSON.stringify(value, null, 2) }] })
@@ -311,7 +311,7 @@ export function buildMcpServer(origin: string, scopes: string[] = []) {
     const all = listComments(id)
     const roots = all.filter(c => !c.parent_id && (!only_open || !c.resolved))
     return text(roots.map(r => ({
-      id: r.id, version: r.version, board: r.board, anchor: r.anchor, resolved: !!r.resolved,
+      id: r.id, version: r.version, size: r.size, board: r.board, anchor: r.anchor, resolved: !!r.resolved,
       author: r.author_email, kind: r.author_kind, body: r.body, attachments: r.attachments, created_at: r.created_at,
       replies: all.filter(c => c.parent_id === r.id).map(c => ({ id: c.id, author: c.author_email, kind: c.author_kind, body: c.body, attachments: c.attachments, created_at: c.created_at })),
     })))
@@ -335,7 +335,7 @@ export function buildMcpServer(origin: string, scopes: string[] = []) {
     const from = since ?? new Date().toISOString()
     const fresh = () => listComments(id).filter(c => c.author_kind === 'person' && c.created_at > from)
     const result = (list: ReturnType<typeof fresh>) => text({
-      comments: list.map(c => ({ id: c.id, thread_id: c.parent_id ?? c.id, board: c.board, anchor: c.anchor, author: c.author_email, body: c.body, attachments: c.attachments, created_at: c.created_at })),
+      comments: list.map(c => ({ id: c.id, thread_id: c.parent_id ?? c.id, board: c.board, size: c.size, anchor: c.anchor, author: c.author_email, body: c.body, attachments: c.attachments, created_at: c.created_at })),
       next_since: list.length ? list[list.length - 1]!.created_at : from,
     })
     let hits = fresh()

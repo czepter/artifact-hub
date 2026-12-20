@@ -19,6 +19,7 @@ export default defineEventHandler((event) => {
     board: first.board,
     anchor: first.anchor,
     version: first.version,
+    size: first.size,
     resolved: first.resolved,
     messages: all.map(c => ({
       id: c.id, author_email: c.author_email, author_kind: c.author_kind, body: c.body,

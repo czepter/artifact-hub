@@ -12,6 +12,8 @@ export interface Comment {
   id: string
   artifact_id: string
   version: number
+  /** Screen-size preset the comment was written at; null on comments from before sizes were stored. */
+  size?: 'desktop' | 'laptop' | 'tablet' | 'mobile' | null
   board: string | null
   anchor: Anchor | null
   author_email: string

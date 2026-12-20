@@ -157,6 +157,9 @@ export function useDb(): DatabaseSync {
   const tc = db.prepare('PRAGMA table_info(oauth_tokens)').all() as { name: string }[]
   if (!tc.some(x => x.name === 'created_at')) db.exec('ALTER TABLE oauth_tokens ADD COLUMN created_at INTEGER NOT NULL DEFAULT 0')
   if (!tc.some(x => x.name === 'last_used')) db.exec('ALTER TABLE oauth_tokens ADD COLUMN last_used INTEGER')
+  // The screen size a comment was written at (a preset key, see shared/viewport.ts); null on older comments.
+  const cc = db.prepare('PRAGMA table_info(comments)').all() as { name: string }[]
+  if (!cc.some(x => x.name === 'size')) db.exec('ALTER TABLE comments ADD COLUMN size TEXT')
   ensureWorkspaceSchema(db)
   ensureImportSchema(db)
   return db

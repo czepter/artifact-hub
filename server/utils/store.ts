@@ -4,6 +4,7 @@ import { useDb, now } from './db'
 import { emitArtifact } from './bus'
 import { resolveWorkspaceId } from './workspaces'
 import { referencedSharedFiles, sharedPublished } from './sharedFiles'
+import { isSizeKey, type SizeKey } from '../../shared/viewport'
 
 export const LIMITS = { fileBytes: 5 * 1024 * 1024, versionBytes: 20 * 1024 * 1024, files: 500 }
 
@@ -202,7 +203,9 @@ export interface AttachmentMeta { id: string, name: string, mime: string, size: 
 export interface CommentRow {
   id: string, artifact_id: string, version: number, board: string | null, anchor: unknown,
   author_email: string, author_kind: 'person' | 'model', body: string, parent_id: string | null,
-  resolved: number, created_at: string, attachments: AttachmentMeta[]
+  resolved: number, created_at: string, attachments: AttachmentMeta[],
+  /** Screen-size preset the comment was written at; null for comments from before sizes were stored. */
+  size: SizeKey | null
 }
 
 export const ATTACHMENT_LIMITS = { bytes: 10 * 1024 * 1024, perComment: 6 }
@@ -240,7 +243,7 @@ export function readAttachment(artifactId: string, id: string) {
 
 export function addComment(c: {
   artifactId: string, version: number, board?: string | null, anchor?: unknown, email: string,
-  kind: 'person' | 'model', body: string, parentId?: string | null, attachmentIds?: string[],
+  kind: 'person' | 'model', body: string, parentId?: string | null, attachmentIds?: string[], size?: unknown,
 }) {
   const body = (c.body ?? '').trim()
   const attachmentIds = [...new Set(c.attachmentIds ?? [])]
@@ -248,6 +251,7 @@ export function addComment(c: {
   if ((!body && !attachmentIds.length) || body.length > 5000) throw createError({ statusCode: 400, statusMessage: 'Comment must be 1-5000 characters' })
   const db = useDb()
   let { version, board, anchor } = c
+  let size: SizeKey | null = isSizeKey(c.size) ? c.size : null
   if (c.parentId) {
     const parent = db.prepare('SELECT * FROM comments WHERE id = ? AND artifact_id = ?').get(c.parentId, c.artifactId) as { version: number, board: string | null, anchor: string | null, parent_id: string | null } | undefined
     if (!parent) throw createError({ statusCode: 404, statusMessage: 'Parent comment not found' })
@@ -255,10 +259,11 @@ export function addComment(c: {
     version = parent.version
     board = parent.board
     anchor = parent.anchor ? JSON.parse(parent.anchor) : null
+    size = null // a reply belongs to its thread's size
   }
   const id = randomUUID()
-  db.prepare('INSERT INTO comments (id, artifact_id, version, board, anchor, author_email, author_kind, body, parent_id, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)')
-    .run(id, c.artifactId, version, board ?? null, anchor ? JSON.stringify(anchor) : null, c.email, c.kind, body, c.parentId ?? null, now())
+  db.prepare('INSERT INTO comments (id, artifact_id, version, board, anchor, author_email, author_kind, body, parent_id, created_at, size) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)')
+    .run(id, c.artifactId, version, board ?? null, anchor ? JSON.stringify(anchor) : null, c.email, c.kind, body, c.parentId ?? null, now(), size)
   if (attachmentIds.length) {
     const claim = db.prepare('UPDATE comment_attachments SET comment_id = ? WHERE id = ? AND artifact_id = ? AND comment_id IS NULL')
     for (const a of attachmentIds) {
