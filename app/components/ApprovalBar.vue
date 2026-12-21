@@ -41,6 +41,8 @@ const needsName = computed(() => props.guest && !name.value.trim() || stale.valu
 const label = computed(() => statusLabel(props.approval))
 const answered = ref<'approved' | 'changes' | null>(null)
 const notice = computed(() => answered.value === 'approved' ? approvedNotice : answered.value === 'changes' ? changesNotice : '')
+// Approved stays focusable (aria-disabled, not disabled), so the focus is still there after the answer.
+const approved = computed(() => props.approval.status === 'approved')
 // A new answer or version clears the thank-you.
 watch(() => [props.version, props.approval.status, props.approval.at], () => { if (props.approval.status === 'waiting') answered.value = null })
 
@@ -81,8 +83,8 @@ defineExpose({ answered })
           </form>
         </PopoverContent>
       </Popover>
-      <Popover :open="asking === 'approved'" @update:open="(o: boolean) => { asking = o ? 'approved' : null }">
-        <PopoverTrigger as-child><Button size="sm" :variant="primary === 'approve' ? 'default' : 'outline'" :disabled="approval.status === 'approved'" data-act="approve">{{ approval.status === 'approved' ? `Approved v${version}` : approveLabel(version) }}</Button></PopoverTrigger>
+      <Popover :open="asking === 'approved'" @update:open="(o: boolean) => { asking = o && !approved ? 'approved' : null }">
+        <PopoverTrigger as-child><Button size="sm" :variant="primary === 'approve' ? 'default' : 'outline'" :aria-disabled="approved || undefined" class="aria-disabled:cursor-default aria-disabled:opacity-50" data-act="approve">{{ approved ? `Approved v${version}` : approveLabel(version) }}</Button></PopoverTrigger>
         <PopoverContent align="end" class="w-80" data-approval-popover="approved">
           <form class="grid gap-2.5" @submit.prevent="submit">
             <p class="font-semibold">{{ warning ?? approveQuestion(version) }}</p>
