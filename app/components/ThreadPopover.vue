@@ -176,7 +176,7 @@ const mac = import.meta.client && /Mac|iPhone|iPad/.test(navigator.platform)
       <p class="keys" data-keys><template v-if="mode === 'draft'"><kbd>Esc</kbd> discards · </template><kbd>{{ mac ? '⌘' : 'Ctrl' }}</kbd> <kbd>Enter</kbd> sends</p>
       <div class="row">
         <Button size="sm" :disabled="!canSend" @click="send">{{ failed ? 'Retry' : mode === 'draft' ? 'Comment' : 'Reply' }}</Button>
-        <Button v-if="mode === 'thread' && thread" size="sm" variant="outline" @click="emit('resolve')">{{ thread.resolved ? 'Reopen' : 'Resolve' }}</Button>
+        <Button v-if="mode === 'thread' && thread" size="sm" variant="outline" data-act="resolve" @click="emit('resolve')">{{ thread.resolved ? 'Reopen' : 'Resolve' }}</Button>
       </div>
     </template>
     <p v-else class="muted">This link is view-only.</p>

@@ -48,9 +48,10 @@ export const approveWarning = (open: number): string | null => (open > 0 ? `${op
 export const sharerName = (name: string | null | undefined) => (name && name.trim() ? name.trim() : 'the owner')
 
 export const approveQuestion = (version: number) => `Approve v${version}?`
-export const approveInfo = (sharer: string | null | undefined) => `${sharerName(sharer)} will be told. You can still comment afterwards.`
-export const approvedNotice = (sharer: string | null | undefined) => `Approved. ${sharerName(sharer)} was notified.`
-export const changesNotice = (sharer: string | null | undefined) => `Changes requested. ${sharerName(sharer)} was notified.`
+// No mail or push goes out: the texts only say what is true, that the answer is saved and visible in the hub.
+export const approveInfo = 'Your answer shows up in the hub. You can still comment afterwards.'
+export const approvedNotice = 'Approved. It shows up in the hub.'
+export const changesNotice = 'Changes requested. It shows up in the hub.'
 export const expiredNotice = (sharer: string | null | undefined) => `This link has expired. Ask ${sharerName(sharer)} for a new one.`
 
 /** Why an answer cannot be taken, or null when it can. A guest on a link must give a name; the version must still be the live one. */

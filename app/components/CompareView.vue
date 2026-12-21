@@ -159,7 +159,7 @@ const sideLabel = (i: number) => {
       </div>
       <div class="pill">
         <span v-if="notice" class="hide-sm px-2 text-xs text-muted-foreground" role="status" data-notice>{{ notice }}</span>
-        <Button variant="ghost" size="sm" @click="emit('close')">Close<kbd class="ml-1 text-[11px] text-muted-foreground">Esc</kbd></Button>
+        <Button variant="ghost" size="sm" data-act="close-compare" @click="emit('close')">Close<kbd class="ml-1 text-[11px] text-muted-foreground">Esc</kbd></Button>
         <Button v-if="canWrite" size="sm" :disabled="isLive" data-make-live @click="emit('makeLive', to)">{{ isLive ? 'Live' : `Make v${to} live` }}</Button>
       </div>
     </div>

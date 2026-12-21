@@ -13,6 +13,7 @@ Four changes to the artifact viewer, from the spec boards 01 to 04. No restyle: 
 | P3 | [P3-compare.md](P3-compare.md) | Spec v2: compare bar and frame labels, Make vN live dialog, result card "Changed in vN", outline of the element |
 | P4 | [P4-hub-overview.md](P4-hub-overview.md) | Spec v2: tile grid with preview, "N open" badge, filters, skeleton, empty / error / no-access |
 | P5 | [P5-approval.md](P5-approval.md) | Spec v2: Approve vN / Request changes on a fixed version, status, share links that expire |
+| UX | [UX-followups.md](UX-followups.md) | Size of phone comments, approval texts, focus after Esc / Send / Approve |
 
 ## Reproducing the screenshots
 
@@ -26,6 +27,9 @@ node docs/viewer-gui-patterns/shots.mjs t4       # markers and composer
 node docs/viewer-gui-patterns/shots.mjs t3       # before/after card
 node docs/viewer-gui-patterns/shots.mjs p1       # point-to-click (spec v2)
 node docs/viewer-gui-patterns/shots.mjs p2       # viewer shell (spec v2)
+node docs/viewer-gui-patterns/shots.mjs p4       # hub overview (spec v2)
+node docs/viewer-gui-patterns/shots.mjs p5       # approval (spec v2)
+node docs/viewer-gui-patterns/shots.mjs ux       # UX follow-ups
 ```
 
 Each script prints one line per check (`OK` or `FAIL`) and writes its pictures to `img/`.

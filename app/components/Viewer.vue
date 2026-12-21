@@ -19,7 +19,8 @@ import type { PaletteCommand } from '~/components/CanvasCommandPalette.vue'
 import type { ViewerMode } from '~/components/ReviewModeSwitch.vue'
 import type { PageAction } from '~/components/PageContextMenu.vue'
 import { draftsKey, parseDrafts, sendAll, sendable, serializeDrafts, isSendable, sendLabel } from '#shared/drafts'
-import { DEFAULT_SIZE, contextChip, isSizeKey, narrowNote, presetForDigit, zoomLabel, type SizeKey } from '#shared/viewport'
+import { focusLost, returnFocus, type FocusTarget } from '~/utils/returnFocus'
+import { DEFAULT_SIZE, commentSize, contextChip, isSizeKey, narrowNote, presetForDigit, zoomLabel, type SizeKey } from '#shared/viewport'
 import { expiredNotice, threadCounts } from '#shared/approval'
 
 const props = defineProps<{ refId: string }>()
@@ -618,6 +619,8 @@ const compareNotice = ref('')
 /** The question is open while `makeLiveAsk` is set; the version stays for the answer, which arrives as the dialog closes. */
 const makeLiveAsk = ref<number | null>(null)
 const makeLiveVersion = ref(0)
+let makeLiveOpener: Element | null = null
+watch(makeLiveAsk, (v) => { if (v !== null) makeLiveOpener = document.activeElement })
 /** The version before the one on screen, for "Compare with previous". */
 const previousVersion = computed(() => {
   const at = data.value?.artifact.version ?? 0
@@ -625,6 +628,13 @@ const previousVersion = computed(() => {
 })
 /** The element a thread is about, outlined in the newer page while comparing from its card. */
 const compareFocus = ref<{ selector: string, text: string } | null>(null)
+/** What the compare view was opened from, and the thread whose card did it (its popover closes underneath). */
+let compareOpener: { el: Element | null, thread: string | null } = { el: null, thread: null }
+function closeCompare() {
+  compare.value = null
+  const { el, thread } = compareOpener
+  void returnFocus([() => el, ...(thread ? [pinOf(thread), rowOf(thread)] : []), find('[data-compare-btn]'), find('[aria-label="Version"]')])
+}
 function startCompare(to?: number, from?: number, focus?: Anchor | null) {
   compareFocus.value = focus ? { selector: focus.selector, text: focus.text } : null
   const d = data.value
@@ -632,6 +642,7 @@ function startCompare(to?: number, from?: number, focus?: Anchor | null) {
   const target = to ?? d.artifact.version
   const before = from ?? Math.max(0, ...d.versions.map(v => v.version).filter(v => v < target))
   if (!before) return
+  compareOpener = { el: document.activeElement, thread: selectedId.value }
   closePopover()
   compareNotice.value = ''
   compare.value = { from: before, to: target }
@@ -652,6 +663,8 @@ async function makeLive() {
     if (!compare.value) pinnedVersion.value = null // out of the old version, onto the new live one
     await load()
   } catch (e: any) { compareNotice.value = errText(e, 'Could not make this version live') }
+  // The button that asked is gone or reads "Live" now.
+  void returnFocus([() => makeLiveOpener, find('[data-compare] [data-act="close-compare"]'), find('[aria-label="Version"]')])
 }
 
 /** Open threads per board, for the count next to each board title on the canvas. */
@@ -662,15 +675,28 @@ const openByBoard = computed(() => {
 })
 provide('openThreadsByBoard', openByBoard)
 
+/** A plain page and a fill board are laid out as wide as the window; any other board keeps its own width. */
+const fillsWindow = (board: string) => !hasBoards.value || effectiveCanvas.value?.boards?.[board]?.expand === 'fill'
+const windowSize = () => commentSize(DEFAULT_SIZE, window.innerWidth, window.matchMedia('(pointer: coarse)').matches)
+/** What a comment on `board` is saved with: the chosen size, or what the window is when the page just follows it. */
+function sizeFor(board: string): SizeKey {
+  const chosen = sizeByBoard[board] ?? DEFAULT_SIZE
+  // A fill board on the wall (not opened) is laid out at its own width, not at the window's.
+  const following = fillsWindow(board) && (!hasBoards.value || canvasRef.value?.focusBoard === board)
+  return following ? commentSize(chosen, window.innerWidth, window.matchMedia('(pointer: coarse)').matches) : chosen
+}
+
 /** A comment from the panel's composer: on the active board as a whole, not on one element. */
 async function commentOnBoard(body: string) {
+  const field = fieldInUse()
   busy.value = true
   formError.value = ''
   try {
     const board = reviewBoard.value
-    await post('comments', { body, ...(board ? { board } : {}), version: data.value!.artifact.version, size: sizeByBoard[board ?? 'index.html'] ?? DEFAULT_SIZE })
+    await post('comments', { body, ...(board ? { board } : {}), version: data.value!.artifact.version, size: sizeFor(board ?? 'index.html') })
     await load()
   } catch (e: any) { formError.value = e?.statusMessage ?? 'Could not post' } finally { busy.value = false }
+  void returnFocus([field])
 }
 
 // Without write access Review still outlines elements; a click says who to ask instead of opening a composer.
@@ -686,6 +712,20 @@ onBeforeUnmount(() => clearTimeout(noAccessTimer))
 /** The thread under the pointer, in the panel or on a pin: both light up together. */
 const hoverId = ref<string | null>(null)
 
+// ---- focus: back to where it came from once a popover, a button or a view goes away ---------------------
+/** The control a popover was opened from (a pin, a panel row). A click in the page itself leaves none. */
+let opener: HTMLElement | null = null
+function rememberOpener() {
+  const el = document.activeElement
+  opener = el instanceof HTMLElement && !focusLost(el) && !el.closest('.popover') ? el : null
+}
+const find = (selector: string): FocusTarget => () => document.querySelector(selector)
+const pinOf = (id: string) => find(`[data-pin="${CSS.escape(id)}"]`)
+const draftPinOf = (id: string) => find(`[data-draft="${CSS.escape(id)}"]`)
+const rowOf = (id: string) => find(`[data-thread="${CSS.escape(id)}"] button`)
+/** Where the focus goes when nothing more precise is left. */
+const reviewButton = find('.modes [aria-label="Review"]')
+
 const newDraftId = () => `d${Date.now().toString(36)}${Math.random().toString(36).slice(2, 7)}`
 
 /** The marker being edited stays when it has something to send (it waits in the panel) and goes when it is empty. */
@@ -700,8 +740,9 @@ function parkActiveDraft() {
 function onTarget(t: { board: string, anchor: Anchor }) {
   if (!canReview.value) return showNoAccess()
   if (pageLoading.value || !data.value) return
+  rememberOpener()
   parkActiveDraft()
-  const d: DraftItem = { id: newDraftId(), board: t.board, anchor: t.anchor, body: '', files: [], size: sizeByBoard[t.board] ?? DEFAULT_SIZE, version: data.value.artifact.version, status: 'editing', error: '' }
+  const d: DraftItem = { id: newDraftId(), board: t.board, anchor: t.anchor, body: '', files: [], size: sizeFor(t.board), version: data.value.artifact.version, status: 'editing', error: '' }
   drafts.value = [...drafts.value, d]
   activeDraftId.value = d.id
   lastBoard.value = t.board
@@ -715,6 +756,7 @@ function selectDraft(id: string) {
   parkActiveDraft()
   const d = drafts.value.find(x => x.id === id)
   if (!d) return
+  rememberOpener()
   if (d.status === 'saved') d.status = 'editing'
   activeDraftId.value = id
   selectedId.value = null
@@ -766,42 +808,57 @@ async function submitDraft(body?: string, attachmentIds?: string[]) {
   const d = draft.value
   if (!d || d.status === 'sending') return
   void body; void attachmentIds // the text and files are already on the draft (onDraftChange)
-  if (!online.value) { d.status = 'saved'; activeDraftId.value = null; return }
+  if (!online.value) { d.status = 'saved'; activeDraftId.value = null; return returnFocus([draftPinOf(d.id), reviewButton]) }
   d.status = 'sending'; d.error = ''
   try {
-    await postDraft(d)
+    const sent = await postDraft(d) as { id: string }
     removeDraft(d.id)
     await load()
-  } catch (e: any) { d.status = 'failed'; d.error = errText(e, 'Could not post') }
+    void returnFocus([pinOf(sent.id), rowOf(sent.id), reviewButton], 1500)
+  } catch (e: any) {
+    d.status = 'failed'; d.error = errText(e, 'Could not post')
+    void returnFocus([find('.popover textarea')])
+  }
 }
 
 let sendingAll = false
-/** "Send N": every draft with something to send, one after the other. Drafts that fail stay, marked, for a retry. */
-async function sendDrafts() {
+/**
+ * "Send N": every draft with something to send, one after the other. Drafts that fail stay, marked, for a retry.
+ * `fromButton`: the reviewer pressed the button (a send on reconnect leaves the focus alone).
+ */
+async function sendDrafts(fromButton = false) {
   if (sendingAll || !online.value) return
   const todo = sendable(drafts.value)
   if (!todo.length) return
   sendingAll = true
   outcome.value = null
   formError.value = ''
+  let last = ''
   try {
-    const r = await sendAll(todo, d => postDraft(d).then(() => {}).catch((e) => { throw new Error(errText(e, 'Could not post')) }), (d) => { d.status = 'sending'; d.error = '' })
+    const r = await sendAll(todo, d => postDraft(d).then((sent) => { last = (sent as { id: string }).id }).catch((e) => { throw new Error(errText(e, 'Could not post')) }), (d) => { d.status = 'sending'; d.error = '' })
     for (const f of r.failed) { const d = drafts.value.find(x => x.id === f.id); if (d) { d.status = 'failed'; d.error = f.error } }
     drafts.value = drafts.value.filter(d => !r.sent.includes(d.id))
     if (activeDraftId.value && !drafts.value.some(d => d.id === activeDraftId.value)) activeDraftId.value = null
     outcome.value = r.failed.length && r.sent.length ? { sent: r.sent.length, failed: r.failed.length } : null
     if (r.sent.length) await load()
+    const failed = r.failed[0]?.id
+    if (fromButton) void returnFocus([failed ? draftPinOf(failed) : pinOf(last), reviewButton], 1500)
   } finally { sendingAll = false }
 }
 
+/** The text field a comment was written in (side panel or popover), to hand the focus back after sending. */
+const fieldInUse = () => find(document.activeElement?.closest('aside.side') ? 'aside.side textarea' : '.popover textarea')
+
 async function reply(body: string, attachmentIds: string[] = []) {
   if (!selected.value) return
+  const field = fieldInUse()
   busy.value = true
   formError.value = ''
   try {
     await post('comments', { body, attachmentIds, parentId: selected.value.id })
     await load()
   } catch (e: any) { formError.value = e?.statusMessage ?? 'Could not post' } finally { busy.value = false }
+  void returnFocus([field]) // the Reply button is disabled while sending
 }
 
 async function toggleResolve() {
@@ -809,6 +866,7 @@ async function toggleResolve() {
   if (!c) return
   await post(`comments/${c.id}/resolve`, { resolved: !c.resolved })
   await load()
+  void returnFocus([find('.popover [data-act="resolve"]'), pinOf(c.id), reviewButton]) // "Looks good" goes away
 }
 
 async function saveEmail(email: string) {
@@ -821,6 +879,7 @@ async function saveEmail(email: string) {
 
 function select(id: string) {
   const same = selectedId.value === id
+  if (!same) rememberOpener()
   selectedId.value = same ? null : id
   const b = roots.value.find(c => c.id === id)?.board
   if (!same && b) lastBoard.value = b
@@ -843,8 +902,10 @@ function closePopover() {
 }
 /** Esc or the close button: a marker being written is thrown away, an open thread is just closed. */
 function dismissPopover() {
+  const thread = selectedId.value, from = opener
   if (draft.value) removeDraft(draft.value.id)
   closePopover()
+  void returnFocus([() => from, ...(thread ? [pinOf(thread), rowOf(thread)] : []), reviewButton])
 }
 
 // The popover sits at the marker, in stage coordinates, and follows pan and zoom.
@@ -856,6 +917,12 @@ const anchor = computed(() => {
   return { x: c.view.tx + w.x * c.view.k, y: c.view.ty + w.y * c.view.k }
 })
 const popoverOpen = computed(() => !!draft.value || !!selected.value)
+// Its height, so a tall one (a reply with the before/after card) is moved up instead of running out at the bottom.
+const popover = ref<{ $el: HTMLElement }>()
+const popoverHeight = ref(0)
+const popoverObserver = import.meta.client ? new ResizeObserver(([e]) => { popoverHeight.value = (e!.target as HTMLElement).offsetHeight }) : null
+watch(() => popover.value?.$el, (el) => { popoverObserver?.disconnect(); popoverHeight.value = 0; if (el instanceof HTMLElement) popoverObserver?.observe(el) })
+onBeforeUnmount(() => popoverObserver?.disconnect())
 const popoverStyle = computed(() => {
   const W = 320
   const a = anchor.value
@@ -863,7 +930,7 @@ const popoverStyle = computed(() => {
   let left = a.x + 22
   if (left + W > stage.w - 8) left = a.x - 22 - W
   left = Math.max(8, Math.min(left, stage.w - W - 8))
-  const top = Math.max(8, Math.min(a.y - 40, stage.h - 200))
+  const top = Math.max(8, Math.min(a.y - 40, stage.h - Math.max(200, popoverHeight.value + 8)))
   return { left: `${left}px`, top: `${top}px` }
 })
 
@@ -982,7 +1049,9 @@ function onSizeKey(digit: string) {
 /** A thread's chip ("Mobile 390 · v4"): put the viewer back the way the comment was written. */
 function applyContext(c: Comment) {
   if (c.board) lastBoard.value = c.board
-  if (c.size) sizeByBoard[c.board ?? 'index.html'] = c.size
+  // A phone opening a phone comment already shows it that way: no smaller frame inside its own screen.
+  const size = c.size && fillsWindow(c.board ?? 'index.html') && c.size === windowSize() ? DEFAULT_SIZE : c.size
+  if (size) sizeByBoard[c.board ?? 'index.html'] = size
   if (c.size && c.size !== DEFAULT_SIZE && c.board && hasBoards.value) canvasRef.value?.enterFocus(c.board)
   if (c.version === data.value?.artifact.live) pinnedVersion.value = null
   else if (data.value?.versions.some(v => v.version === c.version)) pinnedVersion.value = c.version
@@ -1294,11 +1363,12 @@ useHead(() => ({ title: data.value ? `${data.value.artifact.title} · Artifact H
       </div>
       <div v-if="drafts.length && !sidebarOpen && !draft && !presenting && !editMode && !compare && canReview" class="draftbar" data-draftbar>
         <span>{{ drafts.length === 1 ? '1 draft' : `${drafts.length} drafts` }}</span>
-        <Button size="sm" :disabled="!online || !sendable(drafts).length" @click="sendDrafts">{{ sendLabel(sendable(drafts).length) }}</Button>
+        <Button size="sm" :disabled="!online || !sendable(drafts).length" @click="sendDrafts(true)">{{ sendLabel(sendable(drafts).length) }}</Button>
       </div>
 
       <ThreadPopover
         v-if="popoverOpen && !presenting && !editMode && !compare"
+        ref="popover"
         :key="draft ? `draft-${draft.id}` : selectedId!"
         class="popover"
         :ref-id="refId"
@@ -1334,7 +1404,7 @@ useHead(() => ({ title: data.value ? `${data.value.artifact.title} · Artifact H
         v-if="compare"
         :ref-id="refId" :data="data" :board="reviewBoard ?? 'index.html'" :from="compare.from" :to="compare.to" :size="currentSize"
         :can-write="isOwner" :notice="compareNotice" :focus="compareFocus"
-        @close="compare = null" @pair="comparePair" @make-live="(v: number) => { makeLiveVersion = v; makeLiveAsk = v }"
+        @close="closeCompare" @pair="comparePair" @make-live="(v: number) => { makeLiveVersion = v; makeLiveAsk = v }"
       />
     </main>
 
@@ -1407,7 +1477,7 @@ useHead(() => ({ title: data.value ? `${data.value.artifact.title} · Artifact H
         :active-draft-id="activeDraftId"
         :outcome="outcome"
         :offline="!online"
-        @send-drafts="sendDrafts"
+        @send-drafts="sendDrafts(true)"
         @select-draft="selectDraft"
         @remove-draft="removeDraft"
         @start-review="setMode('review')"
