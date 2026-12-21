@@ -40,7 +40,7 @@ const warning = computed(() => approveWarning(props.open))
 const needsName = computed(() => props.guest && !name.value.trim() || stale.value)
 const label = computed(() => statusLabel(props.approval))
 const answered = ref<'approved' | 'changes' | null>(null)
-const notice = computed(() => answered.value === 'approved' ? approvedNotice(props.sharedBy) : answered.value === 'changes' ? changesNotice(props.sharedBy) : '')
+const notice = computed(() => answered.value === 'approved' ? approvedNotice : answered.value === 'changes' ? changesNotice : '')
 // A new answer or version clears the thank-you.
 watch(() => [props.version, props.approval.status, props.approval.at], () => { if (props.approval.status === 'waiting') answered.value = null })
 
@@ -72,7 +72,7 @@ defineExpose({ answered })
         <PopoverContent align="end" class="w-80" data-approval-popover="changes">
           <form class="grid gap-2.5" @submit.prevent="submit">
             <p class="font-semibold">Request changes on v{{ version }}?</p>
-            <p class="text-xs text-muted-foreground">{{ sharerName(sharedBy) }} will be told. You can still comment afterwards.</p>
+            <p class="text-xs text-muted-foreground">{{ approveInfo }}</p>
             <Input v-if="guest" v-model="name" aria-label="Your name" placeholder="Your name" maxlength="80" autocomplete="name" data-approval-name />
             <Textarea v-model="note" aria-label="Optional note" placeholder="Optional note" rows="3" data-approval-note />
             <p v-if="stale" class="text-xs text-destructive" role="alert" data-approval-stale>v{{ version }} is live now. Close this to review it.</p>
@@ -86,8 +86,8 @@ defineExpose({ answered })
         <PopoverContent align="end" class="w-80" data-approval-popover="approved">
           <form class="grid gap-2.5" @submit.prevent="submit">
             <p class="font-semibold">{{ warning ?? approveQuestion(version) }}</p>
-            <p v-if="warning" class="text-xs text-muted-foreground">{{ approveQuestion(version) }} {{ approveInfo(sharedBy) }}</p>
-            <p v-else class="text-xs text-muted-foreground">{{ approveInfo(sharedBy) }}</p>
+            <p v-if="warning" class="text-xs text-muted-foreground">{{ approveQuestion(version) }} {{ approveInfo }}</p>
+            <p v-else class="text-xs text-muted-foreground">{{ approveInfo }}</p>
             <Input v-if="guest" v-model="name" aria-label="Your name" placeholder="Your name" maxlength="80" autocomplete="name" data-approval-name />
             <Textarea v-model="note" aria-label="Optional note" placeholder="Optional note" rows="3" data-approval-note />
             <p v-if="stale" class="text-xs text-destructive" role="alert" data-approval-stale>v{{ version }} is live now. Close this to review it.</p>

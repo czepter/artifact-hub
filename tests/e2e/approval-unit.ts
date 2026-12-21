@@ -23,8 +23,9 @@ ok('the counts read "0 open · 2 done"', countsLine({ open: 0, done: 2 }) === '0
 ok('no open comments: Approve is the main action', primaryAction(0) === 'approve')
 ok('open comments: Request changes is', primaryAction(3) === 'changes')
 ok('the warning counts and pluralises', approveWarning(2) === '2 open comments. Approve anyway?' && approveWarning(1) === '1 open comment. Approve anyway?' && approveWarning(0) === null)
-ok('the texts are the board’s', approveLabel(4) === 'Approve v4' && approveQuestion(4) === 'Approve v4?' && approveInfo('Christian') === 'Christian will be told. You can still comment afterwards.')
-ok('after the answer', approvedNotice('Christian') === 'Approved. Christian was notified.' && changesNotice('Christian') === 'Changes requested. Christian was notified.')
+ok('the texts are the board’s', approveLabel(4) === 'Approve v4' && approveQuestion(4) === 'Approve v4?' && approveInfo === 'Your answer shows up in the hub. You can still comment afterwards.')
+ok('after the answer', approvedNotice === 'Approved. It shows up in the hub.' && changesNotice === 'Changes requested. It shows up in the hub.')
+ok('no text claims that somebody was told', [approveInfo, approvedNotice, changesNotice].every(t => !/notified|will be told/i.test(t)))
 ok('an expired link names who to ask', expiredNotice('Christian') === 'This link has expired. Ask Christian for a new one.')
 ok('without a known sharer it says "the owner"', sharerName(null) === 'the owner' && sharerName('  ') === 'the owner' && expiredNotice(undefined) === 'This link has expired. Ask the owner for a new one.')
 
