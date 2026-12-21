@@ -17,6 +17,7 @@ if (which === 'p1') await (await import('./p1.mjs')).run({ page, shot, single, c
 if (which === 'p2') await (await import('./p2.mjs')).run({ page, shot, single, canvas, B, api, logs, browser })
 if (which === 'p4') await (await import('./p4.mjs')).run({ page, shot, single, canvas, B, api, logs, browser })
 if (which === 'p5') await (await import('./p5.mjs')).run({ page, shot, single, canvas, B, api, logs, browser })
+if (which === 'ux') await (await import('./ux.mjs')).run({ page, shot, single, canvas, B, api, logs, browser })
 if (which === 't4') await (await import('./t4.mjs')).run({ page, shot, single, canvas, B, api, logs })
 if (which === 't3') await (await import('./t3.mjs')).run({ page, shot, single, canvas, B, api, logs })
 await browser.close()
