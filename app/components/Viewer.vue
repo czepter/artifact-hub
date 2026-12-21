@@ -19,7 +19,7 @@ import type { PaletteCommand } from '~/components/CanvasCommandPalette.vue'
 import type { ViewerMode } from '~/components/ReviewModeSwitch.vue'
 import type { PageAction } from '~/components/PageContextMenu.vue'
 import { draftsKey, parseDrafts, sendAll, sendable, serializeDrafts, isSendable, sendLabel } from '#shared/drafts'
-import { DEFAULT_SIZE, contextChip, isSizeKey, narrowNote, presetForDigit, zoomLabel, type SizeKey } from '#shared/viewport'
+import { DEFAULT_SIZE, commentSize, contextChip, isSizeKey, narrowNote, presetForDigit, zoomLabel, type SizeKey } from '#shared/viewport'
 import { expiredNotice, threadCounts } from '#shared/approval'
 
 const props = defineProps<{ refId: string }>()
@@ -662,13 +662,24 @@ const openByBoard = computed(() => {
 })
 provide('openThreadsByBoard', openByBoard)
 
+/** A plain page and a fill board are laid out as wide as the window; any other board keeps its own width. */
+const fillsWindow = (board: string) => !hasBoards.value || effectiveCanvas.value?.boards?.[board]?.expand === 'fill'
+const windowSize = () => commentSize(DEFAULT_SIZE, window.innerWidth, window.matchMedia('(pointer: coarse)').matches)
+/** What a comment on `board` is saved with: the chosen size, or what the window is when the page just follows it. */
+function sizeFor(board: string): SizeKey {
+  const chosen = sizeByBoard[board] ?? DEFAULT_SIZE
+  // A fill board on the wall (not opened) is laid out at its own width, not at the window's.
+  const following = fillsWindow(board) && (!hasBoards.value || canvasRef.value?.focusBoard === board)
+  return following ? commentSize(chosen, window.innerWidth, window.matchMedia('(pointer: coarse)').matches) : chosen
+}
+
 /** A comment from the panel's composer: on the active board as a whole, not on one element. */
 async function commentOnBoard(body: string) {
   busy.value = true
   formError.value = ''
   try {
     const board = reviewBoard.value
-    await post('comments', { body, ...(board ? { board } : {}), version: data.value!.artifact.version, size: sizeByBoard[board ?? 'index.html'] ?? DEFAULT_SIZE })
+    await post('comments', { body, ...(board ? { board } : {}), version: data.value!.artifact.version, size: sizeFor(board ?? 'index.html') })
     await load()
   } catch (e: any) { formError.value = e?.statusMessage ?? 'Could not post' } finally { busy.value = false }
 }
@@ -701,7 +712,7 @@ function onTarget(t: { board: string, anchor: Anchor }) {
   if (!canReview.value) return showNoAccess()
   if (pageLoading.value || !data.value) return
   parkActiveDraft()
-  const d: DraftItem = { id: newDraftId(), board: t.board, anchor: t.anchor, body: '', files: [], size: sizeByBoard[t.board] ?? DEFAULT_SIZE, version: data.value.artifact.version, status: 'editing', error: '' }
+  const d: DraftItem = { id: newDraftId(), board: t.board, anchor: t.anchor, body: '', files: [], size: sizeFor(t.board), version: data.value.artifact.version, status: 'editing', error: '' }
   drafts.value = [...drafts.value, d]
   activeDraftId.value = d.id
   lastBoard.value = t.board
@@ -982,7 +993,9 @@ function onSizeKey(digit: string) {
 /** A thread's chip ("Mobile 390 · v4"): put the viewer back the way the comment was written. */
 function applyContext(c: Comment) {
   if (c.board) lastBoard.value = c.board
-  if (c.size) sizeByBoard[c.board ?? 'index.html'] = c.size
+  // A phone opening a phone comment already shows it that way: no smaller frame inside its own screen.
+  const size = c.size && fillsWindow(c.board ?? 'index.html') && c.size === windowSize() ? DEFAULT_SIZE : c.size
+  if (size) sizeByBoard[c.board ?? 'index.html'] = size
   if (c.size && c.size !== DEFAULT_SIZE && c.board && hasBoards.value) canvasRef.value?.enterFocus(c.board)
   if (c.version === data.value?.artifact.live) pinnedVersion.value = null
   else if (data.value?.versions.some(v => v.version === c.version)) pinnedVersion.value = c.version

@@ -32,6 +32,16 @@ export const sizeName = (p: SizePreset) => (p.w ? `${p.label} ${p.w}` : p.label)
 /** Tooltip of a segment: "Mobile 390 × 844 · Ctrl+4". */
 export const sizeTitle = (p: SizePreset) => `${p.w ? `${p.label} ${p.w} × ${p.h}` : `${p.label} (fills the window)`} · Ctrl+${p.digit}`
 
+/**
+ * The size a comment is saved with, for a page that follows the window. At Desktop such a page is laid out as wide as the
+ * window, so a phone says Mobile and a touch tablet says Tablet; a preset the reviewer picked stays as it is.
+ */
+export function commentSize(chosen: SizeKey, windowWidth: number, touch = false): SizeKey {
+  if (chosen !== 'desktop' || !(windowWidth > 0)) return chosen
+  if (windowWidth <= 640) return 'mobile' // the width at which the viewer itself turns into its phone layout
+  return touch && windowWidth <= 1024 ? 'tablet' : 'desktop'
+}
+
 /** The chip on a thread: "Laptop · v4". Null for comments written before sizes were stored. */
 export function contextChip(size: unknown, version: number | null | undefined): string | null {
   if (!isSizeKey(size)) return null

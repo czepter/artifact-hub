@@ -1,4 +1,4 @@
-import { DEFAULT_SIZE, SIZE_PRESETS, contextChip, fitNote, fitScale, frameCaption, frameFor, frameLabel, isSizeKey, menuLabel, narrowNote, presetForDigit, presetOf, sizeName, sizeTitle, zoomLabel } from '../../shared/viewport'
+import { DEFAULT_SIZE, SIZE_PRESETS, commentSize, contextChip, fitNote, fitScale, frameCaption, frameFor, frameLabel, isSizeKey, menuLabel, narrowNote, presetForDigit, presetOf, sizeName, sizeTitle, zoomLabel } from '../../shared/viewport'
 let fails = 0
 const ok = (n: string, c: any, x: any = '') => { console.log(c ? 'PASS' : 'FAIL', n, c ? '' : JSON.stringify(x).slice(0, 400)); if (!c) fails++ }
 
@@ -48,5 +48,13 @@ ok('no note for desktop', fitNote(presetOf('desktop'), { w: 500, h: 300 }, 0.5) 
 ok('a window narrower than the preset says so', fitNote(presetOf('laptop'), { w: 900, h: 900 }, 0.6) === 'Window is smaller than 1440 px · showing 60 %', fitNote(presetOf('laptop'), { w: 900, h: 900 }, 0.6))
 ok('a window that is only too short says so', fitNote(presetOf('mobile'), { w: 1400, h: 600 }, 0.64) === 'Window is shorter than 844 px · showing 64 %', fitNote(presetOf('mobile'), { w: 1400, h: 600 }, 0.64))
 ok('both short: width is named', /smaller than 1440/.test(fitNote(presetOf('laptop'), { w: 700, h: 400 }, 0.4)))
+
+// --- the size a comment is saved with
+ok('at Desktop a phone window says Mobile', commentSize('desktop', 390) === 'mobile' && commentSize('desktop', 640) === 'mobile')
+ok('a touch tablet says Tablet', commentSize('desktop', 820, true) === 'tablet' && commentSize('desktop', 1024, true) === 'tablet')
+ok('a narrow desktop window stays Desktop', commentSize('desktop', 820) === 'desktop' && commentSize('desktop', 641) === 'desktop')
+ok('a wide screen stays Desktop', commentSize('desktop', 1440) === 'desktop' && commentSize('desktop', 1366, true) === 'desktop')
+ok('a chosen preset is kept on any window', commentSize('laptop', 390, true) === 'laptop' && commentSize('mobile', 1440) === 'mobile')
+ok('without a window width nothing is guessed', commentSize('desktop', 0) === 'desktop')
 
 process.exit(fails ? 1 : 0)
