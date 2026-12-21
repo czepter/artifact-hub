@@ -5,6 +5,7 @@ import { thumbFor } from '../../utils/thumb'
 import { htmlRendererAvailable } from '../../utils/render/browser'
 import { prerender } from '../../utils/render/thumb'
 import { resolveWorkspaceId } from '../../utils/workspaces'
+import { approvedIds } from '../../utils/approvals'
 
 const fold = (s: string) => s.normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase()
 // ?q=<text> keeps artifacts whose title, or the title of a board inside a canvas, contains the text (case and diacritics ignored).
@@ -33,7 +34,8 @@ export default defineEventHandler(async (event) => {
   const open = new Map((db.prepare('SELECT artifact_id AS id, COUNT(*) AS n FROM comments WHERE parent_id IS NULL AND resolved = 0 GROUP BY artifact_id').all() as { id: string, n: number }[]).map(r => [r.id, r.n]))
   const shared = new Set((db.prepare('SELECT DISTINCT artifact_id AS id FROM shares WHERE revoked = 0').all() as { id: string }[]).map(r => r.id))
   const canvas = new Set((db.prepare('SELECT DISTINCT f.artifact_id AS id FROM files f JOIN artifacts a ON a.id = f.artifact_id AND f.version = a.current_version WHERE f.path = \'canvas.json\'').all() as { id: string }[]).map(r => r.id))
+  const approved = approvedIds()
   const pictures = await htmlRendererAvailable()
   if (pictures) prerender(rows.map(r => r.id))
-  return rows.map(r => ({ ...r, open_comments: open.get(r.id) ?? 0, shared: shared.has(r.id), canvas: canvas.has(r.id), thumb: thumbFor(r.id, r.current_version, pictures) }))
+  return rows.map(r => ({ ...r, open_comments: open.get(r.id) ?? 0, approved: approved.has(r.id), shared: shared.has(r.id), canvas: canvas.has(r.id), thumb: thumbFor(r.id, r.current_version, pictures) }))
 })

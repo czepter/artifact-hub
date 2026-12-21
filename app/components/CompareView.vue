@@ -19,6 +19,8 @@ const props = defineProps<{
   canWrite: boolean
   /** Shown after "Make live" went through, e.g. "v3 is live as v6". */
   notice?: string
+  /** The element a thread is about: outlined green in the newer page. */
+  focus?: { selector: string, text: string } | null
 }>()
 const emit = defineEmits<{ close: [], pair: [to: number], makeLive: [version: number] }>()
 
@@ -34,7 +36,6 @@ const canNext = computed(() => versions.value.indexOf(props.to) >= 0 && versions
 const live = computed(() => props.data.artifact.live)
 /** The version is live when it is the newest one, or the newest one is a copy of it made by "Make live". */
 const isLive = computed(() => props.to === live.value || props.data.versions.find(v => v.version === live.value)?.restored_from === props.to)
-const labelOf = (v: number) => props.data.versions.find(x => x.version === v)?.label ?? ''
 
 const frameBase = (v: number) => props.data.frameBase.replace(/@\d+\/$/, `@${v}/`)
 const cache = new Map<number, Promise<ViewData>>()
@@ -59,14 +60,14 @@ async function loadSide(i: number, version: number) {
     const path = props.board.split('/').map(encodeURIComponent).join('/')
     sides.value[i] = { version, state: 'loading', message: '', retryable: true, src: `${frameBase(version)}${path}?cmp=${version}&n=${retries[i]}`, title }
   } catch {
-    if (sides.value[i]?.version === version) sides.value[i] = { version, state: 'error', message: `v${version} could not be loaded.`, retryable: true, src: null, title: '' }
+    if (sides.value[i]?.version === version) sides.value[i] = { version, state: 'error', message: `Could not load v${version}`, retryable: true, src: null, title: '' }
   }
 }
 function retry(i: number) { retries[i] = (retries[i] ?? 0) + 1; void loadSide(i, sides.value[i]!.version) }
 function onFrameLoad(i: number) {
   clearTimeout(timers[i])
   // Every page we serve announces itself once loaded; one that finished loading without it was an error answer.
-  timers[i] = setTimeout(() => { const s = sides.value[i]; if (s && s.state === 'loading' && s.src) sides.value[i] = { ...s, state: 'error', message: `v${s.version} could not be loaded.`, retryable: true } }, 2500)
+  timers[i] = setTimeout(() => { const s = sides.value[i]; if (s && s.state === 'loading' && s.src) sides.value[i] = { ...s, state: 'error', message: `Could not load v${s.version}`, retryable: true } }, 2500)
 }
 
 watch(() => [props.from, props.to, props.board] as const, ([from, to]) => {
@@ -105,6 +106,7 @@ function onMessage(e: MessageEvent) {
     const s = sides.value[i]
     if (s) sides.value[i] = { ...s, state: 'ready' }
     post(i, { type: 'hub:compare', enabled: true })
+    if (i === 1 && props.focus?.selector) post(1, { type: 'hub:outline', selector: props.focus.selector, text: props.focus.text })
   } else if (d.type === 'hub:scroll') {
     if (Date.now() < quiet[i]!) return // the other page is still settling at the position we just gave it
     quiet[1 - i] = Date.now() + 250
@@ -137,12 +139,11 @@ onBeforeUnmount(() => {
   timers.forEach(clearTimeout)
 })
 
+/** "v3 · Laptop · 1440 × 900": which version, at which size (a desktop page: the size it is laid out in). */
 const sideLabel = (i: number) => {
-  const s = sides.value[i]
   const v = i === 0 ? props.from : props.to
-  const note = v === live.value ? ' (live now)' : ''
-  const label = labelOf(v) ? ` · label: ${labelOf(v)}` : ''
-  return `${s?.title || props.board.split('/').pop()} · v${v}${note}${i === 1 ? label : ''}`
+  const p = presetOf(props.size)
+  return `v${v} · ${p.label} · ${Math.round(frame.value.w)} × ${Math.round(frame.value.h)}`
 }
 </script>
 
@@ -150,9 +151,9 @@ const sideLabel = (i: number) => {
   <div class="compare" role="dialog" aria-label="Compare versions" data-compare>
     <div class="top">
       <div class="pill">
-        <Badge variant="secondary">Comparing</Badge>
+        <Badge variant="secondary">Compare</Badge>
         <Button variant="ghost" size="icon-sm" aria-label="Previous version" :disabled="!canPrev" @click="emit('pair', versions[versions.indexOf(to) - 1]!)"><ChevronLeft /></Button>
-        <b class="whitespace-nowrap tabular-nums" data-pair>v{{ from }} ↔ v{{ to }}</b>
+        <b class="whitespace-nowrap tabular-nums" data-pair>v{{ from }} vs v{{ to }}<template v-if="isLive"> · Live</template></b>
         <Button variant="ghost" size="icon-sm" aria-label="Next version" :disabled="!canNext" @click="emit('pair', versions[versions.indexOf(to) + 1]!)"><ChevronRight /></Button>
         <span class="hide-sm whitespace-nowrap pr-1 text-xs text-muted-foreground" data-meta>{{ position }} of {{ versions.length }} versions<template v-if="changed !== null"> · {{ changed }} {{ changed === 1 ? 'file' : 'files' }} changed</template></span>
       </div>

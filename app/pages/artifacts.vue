@@ -1,6 +1,6 @@
 <script setup lang="ts">
 definePageMeta({ layout: 'shell', access: 'member', wide: true })
-import { Archive, ArchiveRestore, LayoutGrid, Library, List, MoreHorizontal, Pencil, Pin, Search, Trash2, X } from '@lucide/vue'
+import { Archive, ArchiveRestore, LayoutGrid, Library, List, MoreHorizontal, Pencil, Pin, Plus, Search, Trash2, X } from '@lucide/vue'
 import { Button } from '@/components/ui/button'
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuSeparator, DropdownMenuTrigger } from '@/components/ui/dropdown-menu'
 import { AlertDialog, AlertDialogAction, AlertDialogCancel, AlertDialogContent, AlertDialogDescription, AlertDialogFooter, AlertDialogHeader, AlertDialogTitle } from '@/components/ui/alert-dialog'
@@ -8,7 +8,8 @@ import { Alert, AlertDescription } from '@/components/ui/alert'
 import { Input } from '@/components/ui/input'
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select'
 import { ToggleGroup, ToggleGroupItem } from '@/components/ui/toggle-group'
-interface Row { id: string, title: string, current_version: number, updated_at: string, pinned: number, opened_at: string | null, opens: number, workspace_id: string, open_comments: number, canvas: boolean, shared: boolean, thumb: { src: string, img?: string, w: number, h: number } | null }
+import { FILTERS, STATE_TEXT, countLine, pageState, passes, type FilterKey } from '../../shared/hubOverview'
+interface Row { id: string, title: string, current_version: number, updated_at: string, pinned: number, opened_at: string | null, opens: number, workspace_id: string, open_comments: number, approved?: boolean, created_by?: string | null, canvas: boolean, shared: boolean, thumb: { src: string, img?: string, w: number, h: number } | null }
 const { me } = useOwner()
 const { list: workspaces, load: loadWorkspaces } = useWorkspaces()
 const route = useRoute()
@@ -16,9 +17,24 @@ const wsId = computed(() => (typeof route.query.workspace === 'string' ? route.q
 const showArchived = computed(() => route.query.archived === '1')
 const viewQuery = (archived: boolean) => ({ ...route.query, archived: archived ? '1' : undefined })
 // One cache entry per workspace filter: switching back renders at once and revalidates quietly.
-const { data: rowData, loading, refresh: refreshRows } = useHubData(() => `artifacts:${wsId.value}:${showArchived.value ? 'archived' : 'live'}`, () =>
-  $fetch<Row[]>('/api/artifacts', { query: { cards: 1, ...(wsId.value ? { workspace: wsId.value } : {}), ...(showArchived.value ? { archived: 1 } : {}) } }).catch(() => [] as Row[]))
+const { data: rowData, loading, error: loadError, refresh: refreshRows } = useHubData(() => `artifacts:${wsId.value}:${showArchived.value ? 'archived' : 'live'}`, () =>
+  $fetch<Row[]>('/api/artifacts', { query: { cards: 1, ...(wsId.value ? { workspace: wsId.value } : {}), ...(showArchived.value ? { archived: 1 } : {}) } }))
 const rows = computed(() => rowData.value ?? [])
+// Four states besides the list itself: loading (skeleton tiles), nothing yet, couldn't load, and no access.
+const errorStatus = computed<number | null>(() => (loadError.value as { statusCode?: number, status?: number } | undefined)?.statusCode ?? (loadError.value as { status?: number } | undefined)?.status ?? null)
+const state = computed(() => pageState({ loading: loading.value, errorStatus: errorStatus.value, hasError: !!loadError.value, count: rows.value.length }))
+const retrying = ref(false)
+async function retry() { retrying.value = true; try { await refreshRows() } finally { retrying.value = false } }
+const creator = useNewCanvas()
+// A .zip dropped anywhere on the page is imported, like the header's Import .zip.
+const dragging = ref(false)
+function onDrop(e: DragEvent) {
+  dragging.value = false
+  const f = Array.from(e.dataTransfer?.files ?? []).find(x => /\.zip$/i.test(x.name))
+  if (!f || !canEdit.value) return
+  e.preventDefault()
+  void creator.importZip(f, wsId.value || undefined)
+}
 // Cards (same card as the Dashboard) are the default; the list stays for long workspaces. The choice is remembered per browser.
 const view = ref<'cards' | 'list'>('cards')
 onMounted(() => { try { if (localStorage.getItem('hub-artifacts-view') === 'list') view.value = 'list' } catch { /* storage blocked: stay on cards */ } })
@@ -53,13 +69,7 @@ watch([needle, wsId, showArchived], () => {
   }, 200)
 }, { immediate: true })
 const searched = computed(() => needle.value ? rows.value.filter(r => fold(r.title).includes(needle.value) || (serverHits.value.q === needle.value && serverHits.value.ids.has(r.id))) : rows.value)
-type FilterKey = 'all' | 'comments' | 'shared' | 'canvas'
-const filters: { key: FilterKey, label: string, test: (r: Row) => boolean }[] = [
-  { key: 'all', label: 'All', test: () => true },
-  { key: 'comments', label: 'Open comments', test: r => r.open_comments > 0 },
-  { key: 'shared', label: 'Shared', test: r => !!r.shared },
-  { key: 'canvas', label: 'Canvas', test: r => !!r.canvas },
-]
+const filters = FILTERS.map(f => ({ ...f, test: (r: Row) => passes(f.key, r, me.value?.id ?? null) }))
 const filter = ref<FilterKey>('all')
 const counts = computed(() => Object.fromEntries(filters.map(f => [f.key, searched.value.filter(f.test).length])) as Record<FilterKey, number>)
 type SortKey = 'updated' | 'name' | 'opens'
@@ -97,6 +107,11 @@ function onSlash(e: KeyboardEvent) {
 onMounted(() => window.addEventListener('keydown', onSlash))
 onBeforeUnmount(() => { window.removeEventListener('keydown', onSlash); clearTimeout(urlTimer); clearTimeout(hitTimer) })
 onMounted(loadWorkspaces)
+const hasFiles = (e: DragEvent) => Array.from(e.dataTransfer?.types ?? []).includes('Files')
+const dragOver = (e: DragEvent) => { if (canEdit.value && hasFiles(e)) { e.preventDefault(); dragging.value = true } }
+const dragEnd = (e: DragEvent) => { if (!e.relatedTarget) dragging.value = false }
+onMounted(() => { window.addEventListener('dragover', dragOver); window.addEventListener('dragleave', dragEnd); window.addEventListener('drop', onDrop) })
+onBeforeUnmount(() => { window.removeEventListener('dragover', dragOver); window.removeEventListener('dragleave', dragEnd); window.removeEventListener('drop', onDrop) })
 useHead({ title: computed(() => `${ws.value?.name ?? 'Artifacts'} · Artifact Hub`) })
 
 async function move(r: Row, workspaceId: string) {
@@ -130,7 +145,7 @@ async function removeWs() {
   <div class="mb-5 flex items-start justify-between gap-3 px-1">
     <div class="min-w-0">
       <h1 class="flex items-center gap-2 text-xl font-semibold tracking-tight"><WorkspaceDot v-if="ws" :color="ws.color" /><span class="truncate">{{ ws?.name ?? 'Artifacts' }}</span></h1>
-      <p v-if="ws?.description" class="mt-1 text-sm text-muted-foreground">{{ ws.description }}</p>
+      <p v-if="state !== 'loading'" class="mt-1 text-sm text-muted-foreground" data-count>{{ ws ? 'Workspace · ' : '' }}{{ countLine(rows.length) }}<template v-if="ws?.description"> · {{ ws.description }}</template></p>
     </div>
     <NuxtLink :to="{ query: viewQuery(!showArchived) }" class="shrink-0 self-center rounded-md px-2 py-1 text-xs text-muted-foreground hover:bg-muted hover:text-foreground">
       {{ showArchived ? 'Back to artifacts' : 'Archived' }}
@@ -150,7 +165,7 @@ async function removeWs() {
   <div class="mb-5 grid gap-2.5">
     <div class="relative max-w-2xl">
       <Search class="pointer-events-none absolute left-3 top-1/2 size-4 -translate-y-1/2 text-muted-foreground" aria-hidden="true" />
-      <Input ref="searchEl" v-model="qInput" type="search" aria-label="Search artifacts" aria-keyshortcuts="/" autocomplete="off" placeholder="Search artifacts and boards" class="h-11 pl-9 pr-10 text-base [&::-webkit-search-cancel-button]:hidden" @keydown.esc="qInput ? (qInput = '') : ($event.target as HTMLElement).blur()" />
+      <Input ref="searchEl" v-model="qInput" type="search" aria-label="Search artifacts" aria-keyshortcuts="/" autocomplete="off" placeholder="Search artifacts" class="h-11 pl-9 pr-10 text-base [&::-webkit-search-cancel-button]:hidden" @keydown.esc="qInput ? (qInput = '') : ($event.target as HTMLElement).blur()" />
       <Button v-if="qInput" variant="ghost" size="icon" class="absolute right-1 top-1/2 size-8 -translate-y-1/2" aria-label="Clear search" @click="clearSearch"><X /></Button>
       <kbd v-else class="pointer-events-none absolute right-3 top-1/2 -translate-y-1/2 rounded border bg-muted px-1.5 font-mono text-xs text-muted-foreground max-md:hidden" aria-hidden="true">/</kbd>
     </div>
@@ -158,7 +173,7 @@ async function removeWs() {
       <ul class="-mx-4 flex min-w-0 gap-1.5 overflow-x-auto px-4 pb-0.5 [scrollbar-width:none] md:mx-0 md:flex-wrap md:overflow-visible md:px-0 [&::-webkit-scrollbar]:hidden" aria-label="Filter">
         <li v-for="f in filters" :key="f.key" class="shrink-0">
           <Button variant="outline" size="sm" :aria-pressed="filter === f.key" class="h-8 rounded-full px-3 font-medium max-md:h-11 max-md:px-4 aria-pressed:border-foreground aria-pressed:bg-foreground aria-pressed:text-background aria-pressed:hover:bg-foreground/90" @click="filter = f.key">
-            {{ f.label }}<span class="text-xs tabular-nums opacity-70">{{ counts[f.key] }}</span>
+            {{ f.label }}<span v-if="state !== 'loading'" class="text-xs tabular-nums opacity-70">{{ counts[f.key] }}</span>
           </Button>
         </li>
       </ul>
@@ -176,14 +191,32 @@ async function removeWs() {
       </div>
     </div>
   </div>
-  <BoardSkeleton v-if="loading" :rows="6" />
+  <div v-if="state === 'loading'" role="status" aria-live="polite" data-skeleton>
+    <span class="sr-only">Loading…</span>
+    <ul v-if="view === 'cards'" class="grid grid-cols-[repeat(auto-fill,minmax(16rem,1fr))] gap-3" aria-hidden="true">
+      <li v-for="i in 8" :key="i" class="overflow-hidden rounded-lg border bg-card" data-skeleton-tile>
+        <div class="aspect-[2/1] animate-pulse bg-muted" />
+        <div class="grid gap-2 px-3.5 py-3"><div class="h-3.5 w-3/4 animate-pulse rounded bg-muted" /><div class="h-3 w-2/5 animate-pulse rounded bg-muted" /></div>
+      </li>
+    </ul>
+    <BoardSkeleton v-else :rows="6" />
+  </div>
+  <div v-else-if="state === 'forbidden' || state === 'error'" class="grid max-w-md justify-items-start gap-2 px-1 py-6" role="alert" :data-state="state">
+    <p class="text-base font-semibold">{{ STATE_TEXT[state].title }}</p>
+    <p class="text-sm text-muted-foreground">{{ STATE_TEXT[state].body }}</p>
+    <Button v-if="state === 'error'" variant="outline" size="sm" class="mt-1" :disabled="retrying" data-retry @click="retry">{{ STATE_TEXT.error.action }}</Button>
+  </div>
   <template v-else>
     <p v-if="showArchived && !rows.length" class="px-1 text-sm text-muted-foreground">Nothing archived. Archive an artifact from its menu to tuck it away; its links and comments keep working.</p>
-    <p v-else-if="!rows.length && !ws" class="px-1 text-sm text-muted-foreground">Nothing here yet. Connect an MCP client to <code class="rounded bg-muted px-1 py-0.5">{{ origin }}/mcp</code> and ask it to publish something.</p>
-    <p v-else-if="!rows.length" class="px-1 text-sm text-muted-foreground">No artifacts in this workspace yet. Move one here from its menu, or ask a connected client to create one in “{{ ws?.name }}”.</p>
+    <div v-else-if="state === 'empty'" class="grid max-w-md justify-items-start gap-2 px-1 py-6" data-state="empty">
+      <p class="text-base font-semibold">{{ STATE_TEXT.empty.title }}</p>
+      <p class="text-sm text-muted-foreground">{{ STATE_TEXT.empty.body }}</p>
+      <Button v-if="canEdit" size="sm" class="mt-1" :disabled="creator.busy.value" data-new-artifact @click="creator.newCanvas(wsId || undefined)"><Plus />{{ STATE_TEXT.empty.action }}</Button>
+      <p class="mt-1 text-xs text-muted-foreground">Or connect an MCP client to <code class="rounded bg-muted px-1 py-0.5">{{ origin }}/mcp</code>.</p>
+    </div>
     <div v-else-if="rows.length && !visible.length" class="grid justify-items-start gap-3 px-1 text-sm text-muted-foreground" role="status">
-      <p v-if="needle">No {{ showArchived ? 'archived ' : '' }}artifacts match “{{ qInput.trim() }}”<template v-if="filter !== 'all'"> with {{ filters.find(f => f.key === filter)?.label.toLowerCase() }}</template>.</p>
-      <p v-else>No {{ showArchived ? 'archived ' : '' }}artifacts with {{ filters.find(f => f.key === filter)?.label.toLowerCase() }} here.</p>
+      <p v-if="needle">No {{ showArchived ? 'archived ' : '' }}artifacts match “{{ qInput.trim() }}”<template v-if="filter !== 'all'"> in {{ filters.find(f => f.key === filter)?.label }}</template>.</p>
+      <p v-else>Nothing in {{ filters.find(f => f.key === filter)?.label }} {{ showArchived ? 'in the archive' : 'here' }}.</p>
       <Button variant="outline" size="sm" @click="clearSearch">{{ needle ? 'Clear search' : 'Show all' }}</Button>
     </div>
     <div class="grid gap-6">
@@ -202,6 +235,9 @@ async function removeWs() {
               </DropdownMenu>
               </template>
             </ArtifactCard>
+          </li>
+          <li v-if="canEdit && !showArchived && !narrowed && g === groups[groups.length - 1]" class="min-w-0">
+            <Button variant="outline" class="h-full min-h-32 w-full flex-col gap-1 rounded-lg border-dashed bg-transparent text-muted-foreground" :disabled="creator.busy.value" data-new-tile @click="creator.newCanvas(wsId || undefined)"><Plus class="size-6" />New artifact</Button>
           </li>
         </ul>
         <ul v-else class="divide-y">
@@ -228,6 +264,8 @@ async function removeWs() {
       </Board>
     </div>
   </template>
+  <div v-if="dragging" class="pointer-events-none fixed inset-3 z-30 grid place-items-center rounded-xl border-2 border-dashed border-primary/60 bg-background/80 text-sm font-medium" data-drop>Drop a .zip to import it</div>
+  <Alert v-if="creator.msg.value" variant="destructive" class="fixed bottom-4 left-1/2 z-30 w-auto max-w-sm -translate-x-1/2" role="alert"><AlertDescription>{{ creator.msg.value }}</AlertDescription></Alert>
   <WorkspaceDialog v-model:open="editing" :workspace="ws" @saved="renamed" />
   <SharedFilesDialog v-if="ws" v-model:open="sharedOpen" :workspace="ws" :can-edit="canEdit" />
   <AlertDialog v-model:open="deleting">

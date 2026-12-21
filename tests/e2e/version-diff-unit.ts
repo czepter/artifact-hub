@@ -1,4 +1,4 @@
-import { changeLabel, lineDiffCounts } from '../../shared/versionDiff'
+import { changeLabel, countsLabel, lineDiffCounts } from '../../shared/versionDiff'
 import { brief, sameText, squash } from '../../shared/elementMatch'
 let fails = 0
 const ok = (n: string, c: any, x: any = '') => { console.log(c ? 'PASS' : 'FAIL', n, c ? '' : JSON.stringify(x).slice(0, 400)); if (!c) fails++ }
@@ -23,6 +23,7 @@ ok('large files with nothing in common: all lines on both sides', eq(shuffledA, 
 const f = (added: number, removed: number) => ({ path: 'x', status: 'changed' as const, added, removed })
 ok('label: one file', changeLabel(5, [f(2, 1)]) === 'Changed in v5 · 1 file · +2 \u22121', changeLabel(5, [f(2, 1)]))
 ok('label: sums over files, plural', changeLabel(3, [f(1, 0), f(4, 2)]) === 'Changed in v3 · 2 files · +5 \u22122')
+ok('counts: lines added and removed over the files', countsLabel([f(2, 1)]) === '+2 \u22121' && countsLabel([f(1, 0), f(4, 2)]) === '+5 \u22122' && countsLabel([]) === '+0 \u22120')
 ok('label: nothing counted', changeLabel(2, [f(0, 0)]) === 'Changed in v2 · 1 file · +0 \u22120')
 
 // --- finding the element again by its text

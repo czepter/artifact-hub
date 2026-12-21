@@ -102,7 +102,7 @@ useHead({ title: 'Dashboard · Artifact Hub' })
           <p v-if="copied.endsWith('-failed')" class="err" role="alert">Copying is blocked in this browser. Select the text and copy it by hand.</p>
         </section>
       </div>
-      <p class="border-t px-4 py-2.5 text-xs text-muted-foreground">Prefer to start by hand? Use New canvas or Import .zip in the header.</p>
+      <p class="border-t px-4 py-2.5 text-xs text-muted-foreground">Prefer to start by hand? Use New artifact or Import .zip in the header.</p>
     </Board>
     <Board :label="waitingCount ? `Needs a reply (${waitingCount})` : 'Needs a reply'">
       <p ref="noteEl" tabindex="-1" role="status" aria-live="polite" class="outline-none" :class="note && 'border-b px-4 py-2 text-xs text-muted-foreground'">{{ note }}</p>

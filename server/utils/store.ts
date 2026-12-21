@@ -33,7 +33,7 @@ export function cleanPath(raw: string): string {
 export interface FileInput { path: string, content: string, encoding?: 'utf8' | 'base64' }
 
 export interface ArtifactRow {
-  id: string, title: string, current_version: number, pinned: number, created_at: string, updated_at: string, opened_at: string | null, opens: number, workspace_id: string, kind: 'artifact' | 'shared', archived_at: string | null
+  id: string, title: string, current_version: number, pinned: number, created_at: string, updated_at: string, opened_at: string | null, opens: number, workspace_id: string, kind: 'artifact' | 'shared', archived_at: string | null, created_by: string | null
 }
 
 /** `workspaceId` (an id, see resolveWorkspaceId) limits the list to one workspace. */
@@ -84,6 +84,8 @@ export function listVersions(id: string) {
 export function publish(opts: {
   id?: string | null, title?: string, files?: FileInput[], remove?: string[],
   baseVersion?: number, label?: string, replace?: boolean, workspaceId?: string,
+  /** The member creating the artifact (only used when creating). */
+  createdBy?: string | null,
   /** Runs inside the publish transaction, just before it commits; if it throws, nothing is published. */
   inTransaction?: (id: string, version: number) => void,
 }): { id: string, version: number } {
@@ -113,7 +115,7 @@ export function publish(opts: {
     } else {
       if (!opts.title) throw createError({ statusCode: 400, statusMessage: 'title is required when creating' })
       id = randomUUID()
-      db.prepare('INSERT INTO artifacts (id, title, current_version, created_at, updated_at, workspace_id) VALUES (?, ?, 0, ?, ?, ?)').run(id, opts.title, t, t, resolveWorkspaceId(opts.workspaceId))
+      db.prepare('INSERT INTO artifacts (id, title, current_version, created_at, updated_at, workspace_id, created_by) VALUES (?, ?, 0, ?, ?, ?, ?)').run(id, opts.title, t, t, resolveWorkspaceId(opts.workspaceId), opts.createdBy ?? null)
     }
     const next = prev + 1
     db.prepare('INSERT INTO versions (artifact_id, version, label, created_at) VALUES (?, ?, ?, ?)').run(id, next, opts.label ?? null, t)
@@ -199,17 +201,27 @@ export function editFile(id: string, path: string, edits: TextEdit[], baseVersio
 
 // ---- shares -------------------------------------------------------------------------------
 
-export function createShare(artifactId: string, role: 'view' | 'comment') {
+export function createShare(artifactId: string, role: 'view' | 'comment', opts: { createdBy?: string | null, expiresInDays?: number } = {}) {
   requireArtifact(artifactId)
   const token = randomBytes(18).toString('base64url')
-  useDb().prepare('INSERT INTO shares (token, artifact_id, role, created_at) VALUES (?, ?, ?, ?)').run(token, artifactId, role, now())
+  const days = opts.expiresInDays && opts.expiresInDays > 0 ? Math.min(opts.expiresInDays, 3650) : 0
+  const expires = days ? new Date(Date.now() + days * 86_400_000).toISOString() : null
+  useDb().prepare('INSERT INTO shares (token, artifact_id, role, created_at, created_by, expires_at) VALUES (?, ?, ?, ?, ?, ?)').run(token, artifactId, role, now(), opts.createdBy ?? null, expires)
   try { logEvent('shared', `${requireArtifact(artifactId).title} (${role} link)`) } catch { /* ignore */ }
   return token
 }
 
+type ShareRow = { token: string, artifact_id: string, role: 'view' | 'comment', created_by: string | null, expires_at: string | null }
+
+/** A working share link: not revoked and not past its end. */
 export function getShare(token: string) {
-  return useDb().prepare('SELECT * FROM shares WHERE token = ? AND revoked = 0').get(token) as unknown as
-    { token: string, artifact_id: string, role: 'view' | 'comment' } | undefined
+  const s = getShareAnyway(token)
+  return s && !(s.expires_at && s.expires_at <= now()) ? s : undefined
+}
+
+/** A share link that exists and was not revoked, even when it has run out (to tell "expired" from "never existed"). */
+export function getShareAnyway(token: string) {
+  return useDb().prepare('SELECT * FROM shares WHERE token = ? AND revoked = 0').get(token) as unknown as ShareRow | undefined
 }
 
 export function listShares(artifactId: string) {

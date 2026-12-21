@@ -74,7 +74,7 @@ const pages = computed<Entry[]>(() => [
   ] : []),
 ].map(p => ({ ...p, run: () => go(p.to) })))
 const actions = computed<Entry[]>(() => [
-  ...(canCreate.value ? [{ key: 'new', label: 'New canvas', icon: Plus, run: async () => { open.value = false; await newCanvas() } }] : []),
+  ...(canCreate.value ? [{ key: 'new', label: 'New artifact', icon: Plus, run: async () => { open.value = false; await newCanvas() } }] : []),
   { key: 'mcp', label: 'Copy MCP endpoint', icon: Copy, run: copyEndpoint },
   ...(owner.value ? [{ key: 'invite', label: 'Invite a member', icon: UserPlus, run: () => go('/admin/members') }] : []),
 ])

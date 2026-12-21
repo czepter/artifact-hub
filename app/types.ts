@@ -1,3 +1,4 @@
+import type { Approval } from '#shared/approval'
 export interface Anchor {
   selector: string
   tag: string
@@ -42,6 +43,9 @@ export interface ViewData {
   /** Append a URL-encoded board path for its picture. */
   thumbBase: string
   comments: Comment[]
+  /** The answer given for the version on screen (waiting until someone answers), and who shared the link. */
+  approval?: Approval
+  sharedBy?: string | null
 }
 
 /** What the in-frame editor reports about the selected element. */
@@ -73,4 +77,18 @@ export interface EditSel {
 }
 
 /** A right-click inside a board's page. `x`/`y` are screen coordinates; `edit` means the visual editor's element menu. */
+/** A marker the reviewer has set and not sent yet, with the text written for it. */
+export interface DraftItem {
+  id: string
+  board: string
+  anchor: Anchor
+  body: string
+  files: Attachment[]
+  /** The size and version the comment will be saved with. */
+  size: 'desktop' | 'laptop' | 'tablet' | 'mobile'
+  version: number
+  status: 'editing' | 'saved' | 'sending' | 'failed'
+  error: string
+}
+
 export interface PageMenu { board: string, x: number, y: number, edit: boolean, anchor: Anchor | null, text: string }

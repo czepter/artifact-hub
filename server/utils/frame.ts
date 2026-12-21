@@ -23,8 +23,10 @@ import {
  *   frame -> host  hub:ready | hub:layout | hub:target {anchor} | hub:located {items:[{id, rect|null}]} | hub:navigate {href, transition?} | hub:back | hub:tweaks-ready {defs, values}
  *                  hub:context-menu {x, y, anchor, text} (right-click: the host shows the menu) | hub:picked {req, anchor}
  *                  hub:size-key {digit} (Ctrl+1..4 pressed inside the page: the host picks a screen size)
+ *                  hub:review-key (C pressed inside the page: the host switches Review) | hub:blocked {on} (the pointer is over something that cannot be picked, e.g. an iframe)
  *   host -> frame  hub:compare {enabled}   version compare: scrolling is reported (hub:scroll {x,y}) and ArrowLeft/ArrowRight/Escape go to the host (hub:key)
  *                  hub:scroll-to {x,y}     scroll to this position without reporting it back
+ *                  hub:outline {selector, text}  green outline on that element and scroll to it (null selector clears it)
  * Unlike Open Design's own bridge (which only targets elements the agent tagged with data-od-id),
  * this one anchors to any element via a stable CSS path plus a text fingerprint.
  */
@@ -61,7 +63,29 @@ const BRIDGE = String.raw`<script data-hub-bridge>(function(){
     }
     return el;
   }
-  var tip = null;
+  var tip = null, cursorStyle = null, outBox = null;
+  // Version compare: the element a thread is about gets a green outline in the newer page, and the page scrolls to it.
+  function showOutline(item){
+    if (!item) { if (outBox) outBox.style.display = 'none'; return; }
+    var el = find(item); if (!el) return;
+    if (!outBox) {
+      outBox = document.createElement('div');
+      outBox.setAttribute('data-hub-overlay', '');
+      outBox.style.cssText = 'position:absolute;pointer-events:none;z-index:2147483647;box-sizing:border-box;border:2px solid #1a7f37;border-radius:3px;background:rgba(26,127,55,.08)';
+      document.documentElement.appendChild(outBox);
+    }
+    var r = el.getBoundingClientRect();
+    outBox.style.display = 'block'; outBox.style.left = (r.left + window.scrollX) + 'px'; outBox.style.top = (r.top + window.scrollY) + 'px'; outBox.style.width = r.width + 'px'; outBox.style.height = r.height + 'px';
+    try { el.scrollIntoView({ block: 'center' }); } catch (_) {}
+  }
+  // In Review the pointer is a crosshair everywhere on the page.
+  function ensureCursor(){
+    if (cursorStyle) return;
+    cursorStyle = document.createElement('style');
+    cursorStyle.setAttribute('data-hub-overlay', '');
+    cursorStyle.textContent = 'html[data-hub-comment-mode],html[data-hub-comment-mode] *{cursor:crosshair!important}';
+    (document.head || document.documentElement).appendChild(cursorStyle);
+  }
   function ensureBox(){
     if (box) return box;
     box = document.createElement('div');
@@ -85,7 +109,20 @@ const BRIDGE = String.raw`<script data-hub-bridge>(function(){
     tip.style.left = Math.max(0, r.left) + 'px';
     tip.style.top = (r.top >= 20 ? r.top - 20 : r.top + 2) + 'px';
   }
-  function targetEl(ev){ var el = ev.target; return el && el.nodeType === 1 && !el.hasAttribute('data-hub-overlay') ? el : null; }
+  // Elements whose insides cannot be picked (a nested page, a drawing surface): the outline jumps to the nearest parent that can be commented on, and the host says so.
+  var NOT_PICKABLE = /^(iframe|canvas|object|embed)$/, blocked = false;
+  function targetEl(ev){
+    var el = ev.target;
+    if (!el || el.nodeType !== 1 || el.hasAttribute('data-hub-overlay')) return null;
+    var moved = false;
+    while (el.parentElement && NOT_PICKABLE.test(el.tagName.toLowerCase())) { el = el.parentElement; moved = true; }
+    blocked = moved;
+    return el;
+  }
+  function reportBlocked(on){ if (on !== reported) { reported = on; post({ type: 'hub:blocked', on: on }); } }
+  var reported = false;
+  // Touch screens have no hover: the first tap outlines the element, a second tap on the same one sets the marker.
+  var coarse = !!(window.matchMedia && window.matchMedia('(hover: none)').matches), armed = null;
   function anchorOf(el, x, y){
     var r = el.getBoundingClientRect();
     return {
@@ -94,12 +131,14 @@ const BRIDGE = String.raw`<script data-hub-bridge>(function(){
       click: { x: x, y: y }
     };
   }
-  document.addEventListener('mousemove', function(ev){ if (!enabled) return; hover = targetEl(ev); drawHover(hover); }, true);
-  document.addEventListener('mouseleave', function(){ drawHover(null); }, true);
+  document.addEventListener('mousemove', function(ev){ if (!enabled) return; hover = targetEl(ev); drawHover(hover); reportBlocked(!!hover && blocked); }, true);
+  document.addEventListener('mouseleave', function(){ drawHover(null); reportBlocked(false); }, true);
   document.addEventListener('click', function(ev){
     if (!enabled) return;
     var el = targetEl(ev); if (!el) return;
     ev.preventDefault(); ev.stopPropagation();
+    if (coarse && armed !== el) { armed = el; hover = el; drawHover(el); reportBlocked(blocked); return; }
+    armed = null;
     post({ type: 'hub:target', anchor: anchorOf(el, ev.clientX, ev.clientY) });
   }, true);
   // Right-click opens the viewer's menu instead of the browser's. The browser keeps its own with Shift held, in text
@@ -117,8 +156,9 @@ const BRIDGE = String.raw`<script data-hub-bridge>(function(){
     var d = ev.data; if (!d || typeof d.type !== 'string' || ev.source !== window.parent) return;
     if (d.type === 'hub:nav-keys') navKeys = !!d.enabled;
     if (d.type === 'hub:compare') comparing = !!d.enabled;
+    if (d.type === 'hub:outline') showOutline(d.selector ? { selector: d.selector, text: d.text || '' } : null);
     if (d.type === 'hub:scroll-to') { applied = { x: +d.x || 0, y: +d.y || 0 }; window.scrollTo(applied.x, applied.y); }
-    if (d.type === 'hub:comment-mode') { enabled = !!d.enabled; document.documentElement.toggleAttribute('data-hub-comment-mode', enabled); if (!enabled) drawHover(null); }
+    if (d.type === 'hub:comment-mode') { enabled = !!d.enabled; if (enabled) ensureCursor(); document.documentElement.toggleAttribute('data-hub-comment-mode', enabled); if (!enabled) { drawHover(null); reportBlocked(false); armed = null; } }
     if (d.type === 'hub:pick') {
       var at = document.elementFromPoint(d.x, d.y) || document.body;
       post({ type: 'hub:picked', req: d.req, anchor: anchorOf(at, d.x, d.y) });
@@ -129,6 +169,12 @@ const BRIDGE = String.raw`<script data-hub-bridge>(function(){
       post({ type: 'hub:located', items: out });
     }
   });
+  // C switches Review on and off; pressed with the focus inside the page it would otherwise be lost.
+  document.addEventListener('keydown', function(ev){
+    if (ev.ctrlKey || ev.metaKey || ev.altKey || ev.shiftKey || ev.key.toLowerCase() !== 'c') return;
+    var t = ev.target; if (t && (t.isContentEditable || /^(INPUT|TEXTAREA|SELECT)$/.test(t.tagName))) return;
+    post({ type: 'hub:review-key' });
+  }, true);
   // Ctrl+1..4 pick a screen size in the viewer; pressed with the focus inside the page they would otherwise be lost.
   document.addEventListener('keydown', function(ev){
     if (!ev.ctrlKey || ev.metaKey || ev.altKey || ev.shiftKey || !/^[1-4]$/.test(ev.key)) return;
