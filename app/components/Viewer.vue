@@ -917,6 +917,12 @@ const anchor = computed(() => {
   return { x: c.view.tx + w.x * c.view.k, y: c.view.ty + w.y * c.view.k }
 })
 const popoverOpen = computed(() => !!draft.value || !!selected.value)
+// Its height, so a tall one (a reply with the before/after card) is moved up instead of running out at the bottom.
+const popover = ref<{ $el: HTMLElement }>()
+const popoverHeight = ref(0)
+const popoverObserver = import.meta.client ? new ResizeObserver(([e]) => { popoverHeight.value = (e!.target as HTMLElement).offsetHeight }) : null
+watch(() => popover.value?.$el, (el) => { popoverObserver?.disconnect(); popoverHeight.value = 0; if (el instanceof HTMLElement) popoverObserver?.observe(el) })
+onBeforeUnmount(() => popoverObserver?.disconnect())
 const popoverStyle = computed(() => {
   const W = 320
   const a = anchor.value
@@ -924,7 +930,7 @@ const popoverStyle = computed(() => {
   let left = a.x + 22
   if (left + W > stage.w - 8) left = a.x - 22 - W
   left = Math.max(8, Math.min(left, stage.w - W - 8))
-  const top = Math.max(8, Math.min(a.y - 40, stage.h - 200))
+  const top = Math.max(8, Math.min(a.y - 40, stage.h - Math.max(200, popoverHeight.value + 8)))
   return { left: `${left}px`, top: `${top}px` }
 })
 
@@ -1362,6 +1368,7 @@ useHead(() => ({ title: data.value ? `${data.value.artifact.title} · Artifact H
 
       <ThreadPopover
         v-if="popoverOpen && !presenting && !editMode && !compare"
+        ref="popover"
         :key="draft ? `draft-${draft.id}` : selectedId!"
         class="popover"
         :ref-id="refId"

@@ -62,13 +62,13 @@ defineExpose({ answered })
   <div class="abar" role="group" aria-label="Review" data-approval-bar>
     <template v-if="link">
       <span class="tag">Review link</span>
-      <span class="ctx hide-sm" data-approval-context>v{{ version }} · shared by {{ sharerName(sharedBy) }}</span>
+      <span class="ctx" data-approval-context>v{{ version }} · shared by {{ sharerName(sharedBy) }}</span>
       <span class="sep hide-sm" aria-hidden="true" />
     </template>
     <span class="status" :data-status="approval.status" data-approval-status><Check v-if="approval.status === 'approved'" class="size-3.5" aria-hidden="true" />{{ label }}</span>
-    <span class="ctx hide-sm" data-approval-counts>{{ countsLine({ open, done }) }}</span>
+    <span class="ctx" data-approval-counts>{{ countsLine({ open, done }) }}</span>
     <template v-if="canAnswer">
-      <span class="sep" aria-hidden="true" />
+      <span class="sep hide-sm" aria-hidden="true" />
       <Popover :open="asking === 'changes'" @update:open="(o: boolean) => { asking = o ? 'changes' : null }">
         <PopoverTrigger as-child><Button size="sm" :variant="primary === 'changes' ? 'default' : 'outline'" data-act="request-changes">Request changes</Button></PopoverTrigger>
         <PopoverContent align="end" class="w-80" data-approval-popover="changes">
